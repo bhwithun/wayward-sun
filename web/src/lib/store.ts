@@ -426,6 +426,7 @@ export type EcobeeRow = {
   coolSec?: number | null;
   fanSec?: number | null;
   outdoorF?: number | null;
+  systemSetting?: string | null;
 };
 
 /**
@@ -433,6 +434,44 @@ export type EcobeeRow = {
  * History still returns; the indoor layer is empty until the import.
  */
 export async function loadEcobee(fromIso: string, toIso: string): Promise<EcobeeRow[]> {
+  try {
+    const rows = await sql()`
+      SELECT sampled_at, indoor_f, cool_set_f, heat_set_f, system_setting,
+             heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f
+      FROM ecobee_samples
+      WHERE sampled_at >= ${fromIso}::timestamptz
+        AND sampled_at < ${toIso}::timestamptz
+      ORDER BY sampled_at
+    `;
+    return (rows as Array<Record<string, unknown>>).map(mapEcobee);
+  } catch (error) {
+    if (isMissingEcobeeTable(error)) return [];
+    if (isMissingSystemSetting(error)) return loadEcobeeWithoutSetting(fromIso, toIso);
+    if (!isMissingEcobeeRuntime(error)) throw error;
+    try {
+      const rows = await sql()`
+        SELECT sampled_at, indoor_f, cool_set_f, heat_set_f, system_setting
+        FROM ecobee_samples
+        WHERE sampled_at >= ${fromIso}::timestamptz
+          AND sampled_at < ${toIso}::timestamptz
+        ORDER BY sampled_at
+      `;
+      return (rows as Array<Record<string, unknown>>).map(mapEcobee);
+    } catch (inner) {
+      if (!isMissingSystemSetting(inner)) throw inner;
+      const rows = await sql()`
+        SELECT sampled_at, indoor_f, cool_set_f, heat_set_f
+        FROM ecobee_samples
+        WHERE sampled_at >= ${fromIso}::timestamptz
+          AND sampled_at < ${toIso}::timestamptz
+        ORDER BY sampled_at
+      `;
+      return (rows as Array<Record<string, unknown>>).map(mapEcobee);
+    }
+  }
+}
+
+async function loadEcobeeWithoutSetting(fromIso: string, toIso: string): Promise<EcobeeRow[]> {
   try {
     const rows = await sql()`
       SELECT sampled_at, indoor_f, cool_set_f, heat_set_f,
@@ -474,6 +513,39 @@ export async function loadEcobeeBuckets(
              round(avg(indoor_f)::numeric, 1) AS indoor_f,
              round(avg(cool_set_f)::numeric, 1) AS cool_set_f,
              round(avg(heat_set_f)::numeric, 1) AS heat_set_f,
+             mode() WITHIN GROUP (ORDER BY system_setting) AS system_setting,
+             sum(heat_pump_sec) AS heat_pump_sec,
+             sum(aux_heat_sec) AS aux_heat_sec,
+             sum(cool_sec) AS cool_sec,
+             sum(fan_sec) AS fan_sec,
+             round(avg(outdoor_f)::numeric, 1) AS outdoor_f
+      FROM ecobee_samples
+      WHERE sampled_at >= ${fromIso}::timestamptz
+        AND sampled_at < ${toIso}::timestamptz
+      GROUP BY 1
+      ORDER BY 1
+    `;
+    return (rows as Array<Record<string, unknown>>).map(mapEcobee);
+  } catch (error) {
+    if (isMissingEcobeeTable(error)) return [];
+    if (isMissingSystemSetting(error)) return loadEcobeeBucketsWithoutSetting(fromIso, toIso, minutes);
+    if (isMissingEcobeeRuntime(error)) return loadEcobee(fromIso, toIso);
+    throw error;
+  }
+}
+
+async function loadEcobeeBucketsWithoutSetting(
+  fromIso: string,
+  toIso: string,
+  minutes: number
+): Promise<EcobeeRow[]> {
+  const width = `${Math.round(minutes)} minutes`;
+  try {
+    const rows = await sql()`
+      SELECT date_bin(${width}::interval, sampled_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS sampled_at,
+             round(avg(indoor_f)::numeric, 1) AS indoor_f,
+             round(avg(cool_set_f)::numeric, 1) AS cool_set_f,
+             round(avg(heat_set_f)::numeric, 1) AS heat_set_f,
              sum(heat_pump_sec) AS heat_pump_sec,
              sum(aux_heat_sec) AS aux_heat_sec,
              sum(cool_sec) AS cool_sec,
@@ -504,6 +576,7 @@ function mapEcobee(row: Record<string, unknown>): EcobeeRow {
     coolSec: intOrNull(row.cool_sec),
     fanSec: intOrNull(row.fan_sec),
     outdoorF: num(row.outdoor_f),
+    systemSetting: textOrNull(row.system_setting),
   };
 }
 
@@ -515,10 +588,17 @@ function intOrNull(value: unknown): number | null {
 
 export function isMissingEcobeeRuntime(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
+  if (isMissingSystemSetting(error)) return false;
   const code = "code" in error ? String((error as { code?: unknown }).code) : "";
   if (code === "42703") return true;
   const message = error instanceof Error ? error.message : String(error);
   return /heat_pump_sec|aux_heat_sec|cool_sec|fan_sec|outdoor_f/i.test(message) && /does not exist/i.test(message);
+}
+
+export function isMissingSystemSetting(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const message = error instanceof Error ? error.message : String(error);
+  return /system_setting/i.test(message) && /does not exist/i.test(message);
 }
 
 export function isMissingEcobeeTable(error: unknown): boolean {

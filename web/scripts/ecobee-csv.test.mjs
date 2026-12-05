@@ -30,9 +30,11 @@ describe("ecobee csv", () => {
       coolSetF: 74,
       heatSetF: 68,
       systemMode: "compressorCoolOff",
+      systemSetting: "cool",
     });
     expect(rows[1].coolSetF).toBeNull();
     expect(rows[1].indoorF).toBe(66);
+    expect(rows[1].systemSetting).toBe("heat");
     expect(rows.hasRuntime).toBe(false);
     expect(rows[0].heatPumpSec).toBeNull();
   });
@@ -51,6 +53,7 @@ describe("ecobee csv", () => {
       sampledAt: "2026-11-08T11:00:00.000Z",
       indoorF: 65,
       outdoorF: 28.4,
+      systemSetting: null,
       heatPumpSec: 300,
       auxHeatSec: 120,
       coolSec: 0,

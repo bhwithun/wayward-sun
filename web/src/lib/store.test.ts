@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMissingEcobeeRuntime, isMissingEcobeeTable, isoDate } from "./store";
+import { isMissingEcobeeRuntime, isMissingEcobeeTable, isMissingSystemSetting, isoDate } from "./store";
 
 describe("isoDate", () => {
   it("keeps a date-only string", () => {
@@ -26,5 +26,11 @@ describe("ecobee table", () => {
     expect(isMissingEcobeeRuntime({ code: "42703" })).toBe(true);
     expect(isMissingEcobeeRuntime(new Error('column "heat_pump_sec" does not exist'))).toBe(true);
     expect(isMissingEcobeeRuntime(new Error("connection reset"))).toBe(false);
+  });
+
+  it("does not treat a missing system_setting column as a missing runtime column", () => {
+    const error = new Error('column "system_setting" does not exist');
+    expect(isMissingSystemSetting(error)).toBe(true);
+    expect(isMissingEcobeeRuntime(error)).toBe(false);
   });
 });

@@ -99,6 +99,7 @@ export function parseEcobeeCsv(text) {
   const dateIndex = column("Date");
   const timeIndex = column("Time");
   const modeIndex = column("System Mode");
+  const settingIndex = optional("System Setting");
   const coolIndex = column("Cool Set Temp (F)");
   const heatIndex = column("Heat Set Temp (F)");
   const indoorIndex = column("Current Temp (F)");
@@ -130,6 +131,7 @@ export function parseEcobeeCsv(text) {
     );
     if (Number.isNaN(sampledAt.getTime())) continue;
     const mode = cells[modeIndex]?.trim() || null;
+    const setting = settingIndex == null ? null : cells[settingIndex]?.trim() || null;
     const cell = (index) => (index == null ? null : cells[index]);
     const heatStageSec = parseSeconds(cell(heatPumpIndex));
     const auxColSec = parseSeconds(cell(auxIndex));
@@ -140,6 +142,7 @@ export function parseEcobeeCsv(text) {
       coolSetF: parseEcobeeSetpoint(cells[coolIndex]),
       heatSetF: parseEcobeeSetpoint(cells[heatIndex]),
       systemMode: mode,
+      systemSetting: setting,
       heatPumpSec,
       auxHeatSec,
       coolSec: parseSeconds(cell(coolRunIndex)),
