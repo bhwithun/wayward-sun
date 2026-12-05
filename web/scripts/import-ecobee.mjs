@@ -11,7 +11,7 @@
  * Refuses to write unless neon.branch_id matches ECOBEE_BRANCH_ID.
  * Production branch br-green-wind-b4v3k3gk also requires
  * ECOBEE_CONFIRM_PRODUCTION=backup-done, and only after a backup.
- * Applies web/db/004_ecobee.sql before the upsert.
+ * Applies web/db/004_ecobee.sql, 005_ecobee_runtime.sql, and 007_ecobee_system_setting.sql before the upsert.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -57,7 +57,7 @@ if (actualBranch === PROD_BRANCH_ID && process.env.ECOBEE_CONFIRM_PRODUCTION !==
   process.exit(1);
 }
 
-for (const file of ["004_ecobee.sql", "005_ecobee_runtime.sql"]) {
+for (const file of ["004_ecobee.sql", "005_ecobee_runtime.sql", "007_ecobee_system_setting.sql"]) {
   const migration = readFileSync(resolve(here, "../db", file), "utf8");
   const statement = migration
     .split("\n")
@@ -74,7 +74,7 @@ for (let offset = 0; offset < rows.length; offset += BATCH) {
   const batch = rows.slice(offset, offset + BATCH);
   await sql`
     INSERT INTO ecobee_samples (
-      sampled_at, indoor_f, cool_set_f, heat_set_f, system_mode,
+      sampled_at, indoor_f, cool_set_f, heat_set_f, system_mode, system_setting,
       heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f
     )
     SELECT * FROM unnest(
@@ -83,13 +83,14 @@ for (let offset = 0; offset < rows.length; offset += BATCH) {
       ${batch.map((row) => row.coolSetF)}::float8[],
       ${batch.map((row) => row.heatSetF)}::float8[],
       ${batch.map((row) => row.systemMode)}::text[],
+      ${batch.map((row) => row.systemSetting)}::text[],
       ${batch.map((row) => row.heatPumpSec)}::int[],
       ${batch.map((row) => row.auxHeatSec)}::int[],
       ${batch.map((row) => row.coolSec)}::int[],
       ${batch.map((row) => row.fanSec)}::int[],
       ${batch.map((row) => row.outdoorF)}::float8[]
     ) AS t(
-      sampled_at, indoor_f, cool_set_f, heat_set_f, system_mode,
+      sampled_at, indoor_f, cool_set_f, heat_set_f, system_mode, system_setting,
       heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f
     )
     ON CONFLICT (sampled_at) DO UPDATE SET
@@ -97,6 +98,7 @@ for (let offset = 0; offset < rows.length; offset += BATCH) {
       cool_set_f = EXCLUDED.cool_set_f,
       heat_set_f = EXCLUDED.heat_set_f,
       system_mode = EXCLUDED.system_mode,
+      system_setting = EXCLUDED.system_setting,
       heat_pump_sec = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.heat_pump_sec ELSE ecobee_samples.heat_pump_sec END,
       aux_heat_sec = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.aux_heat_sec ELSE ecobee_samples.aux_heat_sec END,
       cool_sec = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.cool_sec ELSE ecobee_samples.cool_sec END,

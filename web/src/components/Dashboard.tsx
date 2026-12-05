@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PowerChart, type ChartLayers } from "@/components/PowerChart";
-import { hvacPresence, hvacSummary, hvacSummaryLabel, type EcobeeSample } from "@/lib/ecobee";
+import { classifyEcobee, hvacPresence, hvacSummary, hvacSummaryLabel, type EcobeeSample } from "@/lib/ecobee";
 import {
   houseChipVisible,
   houseDaysOverlapping,
@@ -107,6 +107,7 @@ type EcobeeBody = {
   coolSec?: number | null;
   fanSec?: number | null;
   outdoorF?: number | null;
+  systemSetting?: string | null;
 };
 
 type HouseBody = { t: string; homeKw: number };
@@ -529,6 +530,7 @@ function chartModel(history: HistoryBody | null, clock: number, focus: { from: Y
       coolSec: sample.coolSec ?? null,
       fanSec: sample.fanSec ?? null,
       outdoorF: sample.outdoorF ?? null,
+      systemSetting: sample.systemSetting ?? null,
     }))
     .filter((sample) => Number.isFinite(sample.t) && sample.t >= fromMs && sample.t < toMs);
   const sun: SunSpan[] = (history?.sun ?? [])
@@ -540,8 +542,9 @@ function chartModel(history: HistoryBody | null, clock: number, focus: { from: Y
   let tooCool = false;
   for (const sample of ecobee) {
     if (sample.t > clock) continue;
-    if (sample.coolF != null && sample.indoorF > sample.coolF) tooWarm = true;
-    else if (sample.heatF != null && sample.indoorF < sample.heatF) tooCool = true;
+    const band = classifyEcobee(sample).band;
+    if (band === "cooling") tooWarm = true;
+    else if (band === "heating") tooCool = true;
   }
   return {
     points,

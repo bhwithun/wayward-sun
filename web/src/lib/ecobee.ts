@@ -8,7 +8,19 @@ export type EcobeeSample = {
   coolSec?: number | null;
   fanSec?: number | null;
   outdoorF?: number | null;
+  /** Thermostat System Setting: heat, cool, auto, or off. Not System Mode. */
+  systemSetting?: string | null;
 };
+
+export type SystemSetting = "heat" | "cool" | "auto";
+
+/** Normalize a stored or CSV System Setting. Unknown and off are null. */
+export function parseSystemSetting(raw: string | null | undefined): SystemSetting | null {
+  if (raw == null) return null;
+  const text = raw.trim().toLowerCase();
+  if (text === "heat" || text === "cool" || text === "auto") return text;
+  return null;
+}
 
 export const GAS_AUX_DOLLARS_PER_HOUR = 0.6;
 
@@ -53,6 +65,15 @@ const TEMP_MAX = 100;
 export function classifyEcobee(sample: EcobeeSample): EcobeeMark {
   const cool = finite(sample.coolF);
   const heat = finite(sample.heatF);
+  const setting = parseSystemSetting(sample.systemSetting);
+  if (setting === "heat") {
+    const band: EcobeeBand = heat != null && sample.indoorF < heat ? "heating" : "deadband";
+    return { t: sample.t, indoorF: sample.indoorF, setF: heat, band };
+  }
+  if (setting === "cool") {
+    const band: EcobeeBand = cool != null && sample.indoorF > cool ? "cooling" : "deadband";
+    return { t: sample.t, indoorF: sample.indoorF, setF: cool, band };
+  }
   if (cool != null && sample.indoorF > cool) {
     return { t: sample.t, indoorF: sample.indoorF, setF: cool, band: "cooling" };
   }

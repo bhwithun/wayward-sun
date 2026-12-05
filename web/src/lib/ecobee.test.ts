@@ -7,6 +7,7 @@ import {
   hvacRuns,
   hvacSummary,
   parseEcobeeSetpoint,
+  parseSystemSetting,
   prepareEcobee,
   sharedFahrenheitRange,
   temperatureGrid,
@@ -15,8 +16,14 @@ import {
 
 const t0 = Date.parse("2026-01-15T15:00:00Z");
 
-function sample(t: number, indoorF: number, coolF: number | null, heatF: number | null): EcobeeSample {
-  return { t, indoorF, coolF, heatF };
+function sample(
+  t: number,
+  indoorF: number,
+  coolF: number | null,
+  heatF: number | null,
+  systemSetting?: string | null
+): EcobeeSample {
+  return { t, indoorF, coolF, heatF, systemSetting };
 }
 
 describe("ecobee bands", () => {
@@ -51,6 +58,48 @@ describe("ecobee bands", () => {
     expect(parseEcobeeSetpoint("off")).toBeNull();
     expect(parseEcobeeSetpoint("  ")).toBeNull();
     expect(parseEcobeeSetpoint("74.5")).toBe(74.5);
+  });
+
+  it("draws only the heat setpoint when System Setting is heat, including the Dec 4 wood-burner deadband", () => {
+    // Midpoint of heat 69 / cool 76 is 72.5. At 19:30 ET indoor was 73.6 with
+    // no cooling runtime; closerSetpoint would jump to 76 even though the
+    // thermostat stayed in heat.
+    const beforeSleep = classifyEcobee({
+      t: Date.parse("2026-12-04T19:30:00-05:00"),
+      indoorF: 73.6,
+      coolF: 76,
+      heatF: 69,
+      coolSec: 0,
+      systemSetting: "heat",
+    });
+    expect(beforeSleep).toMatchObject({ band: "deadband", setF: 69 });
+    const afterSleep = classifyEcobee({
+      t: Date.parse("2026-12-04T22:30:00-05:00"),
+      indoorF: 74.3,
+      coolF: 75,
+      heatF: 66,
+      coolSec: 0,
+      systemSetting: "heat",
+    });
+    expect(afterSleep).toMatchObject({ band: "deadband", setF: 66 });
+    expect(classifyEcobee(sample(t0, 68, 76, 69, "heat"))).toMatchObject({ band: "heating", setF: 69 });
+    // A wood burner can push indoor past the unused cool set; stay on heat.
+    expect(classifyEcobee(sample(t0, 77, 76, 69, "heat"))).toMatchObject({ band: "deadband", setF: 69 });
+  });
+
+  it("draws only the cool setpoint when System Setting is cool", () => {
+    expect(classifyEcobee(sample(t0, 71, 74, 68, "cool"))).toMatchObject({ band: "deadband", setF: 74 });
+    expect(classifyEcobee(sample(t0, 75, 74, 68, "cool"))).toMatchObject({ band: "cooling", setF: 74 });
+    expect(classifyEcobee(sample(t0, 66, 74, 68, "cool"))).toMatchObject({ band: "deadband", setF: 74 });
+  });
+
+  it("keeps the closer setpoint for auto or unknown mode", () => {
+    expect(classifyEcobee(sample(t0, 73.6, 76, 69, "auto"))).toMatchObject({ band: "deadband", setF: 76 });
+    expect(classifyEcobee(sample(t0, 73.6, 76, 69))).toMatchObject({ band: "deadband", setF: 76 });
+    expect(classifyEcobee(sample(t0, 70, 76, 69, "off"))).toMatchObject({ band: "deadband", setF: 69 });
+    expect(parseSystemSetting("Heat")).toBe("heat");
+    expect(parseSystemSetting("off")).toBeNull();
+    expect(parseSystemSetting(null)).toBeNull();
   });
 
   it("splits fills on the deadband", () => {
