@@ -67,6 +67,8 @@ object LivePastStore {
             append(sample.fanSec?.toString().orEmpty())
             append(',')
             append(sample.outdoorF?.toString().orEmpty())
+            append(',')
+            append(parseSystemSetting(sample.systemSetting).orEmpty())
             append('\n')
         }
         for (sample in stored.house) {
@@ -163,7 +165,8 @@ object LivePastStore {
             auxHeatSec = parts.getOrNull(6)?.toIntOrNull(),
             coolSec = parts.getOrNull(7)?.toIntOrNull(),
             fanSec = parts.getOrNull(8)?.toIntOrNull(),
-            outdoorF = parts.getOrNull(9)?.toDoubleOrNull()
+            outdoorF = parts.getOrNull(9)?.toDoubleOrNull(),
+            systemSetting = parts.getOrNull(10)?.takeIf { it.isNotBlank() }
         )
     }
 

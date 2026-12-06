@@ -82,7 +82,8 @@ class HistoryApi {
                             auxHeatSec = row.optionalInt("auxHeatSec"),
                             coolSec = row.optionalInt("coolSec"),
                             fanSec = row.optionalInt("fanSec"),
-                            outdoorF = row.optionalDouble("outdoorF")
+                            outdoorF = row.optionalDouble("outdoorF"),
+                            systemSetting = row.optString("systemSetting").takeIf { it.isNotBlank() }
                         )
                     )
                 }

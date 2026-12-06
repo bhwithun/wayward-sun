@@ -86,6 +86,24 @@ class EcobeeTest {
     }
 
     @Test
+    fun heatSettingStaysOnTheHeatSetpointWhenIndoorCrossesTheMidpoint() {
+        val evening = sample(t0, indoor = 73.6, cool = 76.0, heat = 69.0, setting = "heat").classify()
+        assertEquals(EcobeeBand.DEADBAND, evening.band)
+        assertEquals(69.0, evening.setF)
+        val below = sample(t0, indoor = 68.0, cool = 76.0, heat = 69.0, setting = "Heat").classify()
+        assertEquals(EcobeeBand.HEATING, below.band)
+        assertEquals(69.0, below.setF)
+        val coolMode = sample(t0, indoor = 71.0, cool = 74.0, heat = 68.0, setting = "cool").classify()
+        assertEquals(EcobeeBand.DEADBAND, coolMode.band)
+        assertEquals(74.0, coolMode.setF)
+        val autoMode = sample(t0, indoor = 73.6, cool = 76.0, heat = 69.0, setting = "auto").classify()
+        assertEquals(76.0, autoMode.setF)
+        assertEquals("heat", parseSystemSetting("Heat"))
+        assertNull(parseSystemSetting("off"))
+        assertNull(parseSystemSetting(null))
+    }
+
+    @Test
     fun deadbandDrawsTheCloserSetpointAndDoesNotFill() {
         val tie = sample(t0, indoor = 71.0, cool = 74.0, heat = 68.0).classify()
         assertEquals(EcobeeBand.DEADBAND, tie.band)
@@ -271,6 +289,11 @@ class EcobeeTest {
         assertEquals(66.0, runs.single().single().indoorF, 0.0)
     }
 
-    private fun sample(at: Instant, indoor: Double, cool: Double?, heat: Double?) =
-        EcobeeSample(at, indoor, cool, heat)
+    private fun sample(
+        at: Instant,
+        indoor: Double,
+        cool: Double?,
+        heat: Double?,
+        setting: String? = null
+    ) = EcobeeSample(at, indoor, cool, heat, systemSetting = setting)
 }

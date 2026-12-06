@@ -19,7 +19,9 @@ data class EcobeeSample(
     val auxHeatSec: Int? = null,
     val coolSec: Int? = null,
     val fanSec: Int? = null,
-    val outdoorF: Double? = null
+    val outdoorF: Double? = null,
+    /** Thermostat System Setting: heat, cool, or auto. Off and unknown stay null. */
+    val systemSetting: String? = null
 )
 
 /**
@@ -38,19 +40,38 @@ data class EcobeeMark(
 val ECOBEE_GAP: Duration = Duration.ofMinutes(15)
 
 /**
- * Cool is checked first. Above the cool setpoint is too warm. Below the heat
- * setpoint is too cool. Between them, or level with a setpoint, there is no fill.
- * The drawn setpoint is the one that decided the band, or the closer one in the
- * deadband. A tie uses the cool setpoint. "Off" arrives as null.
+ * System Setting heat draws only the heat setpoint, and cool draws only the cool
+ * setpoint, so a wood stove cannot jump the line onto the unused setpoint.
+ * Auto, off, and unknown keep the older rule: cool is checked first. Above the
+ * cool setpoint is too warm. Below the heat setpoint is too cool. Between them,
+ * or level with a setpoint, there is no fill. The drawn setpoint is the one that
+ * decided the band, or the closer one in the deadband. A tie uses the cool
+ * setpoint. "Off" arrives as null.
  */
 fun EcobeeSample.classify(): EcobeeMark {
     val cool = coolSetF?.takeIf { it.isFinite() }
     val heat = heatSetF?.takeIf { it.isFinite() }
+    when (parseSystemSetting(systemSetting)) {
+        "heat" -> {
+            val band = if (heat != null && indoorF < heat) EcobeeBand.HEATING else EcobeeBand.DEADBAND
+            return EcobeeMark(at, indoorF, heat, band)
+        }
+        "cool" -> {
+            val band = if (cool != null && indoorF > cool) EcobeeBand.COOLING else EcobeeBand.DEADBAND
+            return EcobeeMark(at, indoorF, cool, band)
+        }
+    }
     return when {
         cool != null && indoorF > cool -> EcobeeMark(at, indoorF, cool, EcobeeBand.COOLING)
         heat != null && indoorF < heat -> EcobeeMark(at, indoorF, heat, EcobeeBand.HEATING)
         else -> EcobeeMark(at, indoorF, closerSetpoint(indoorF, cool, heat), EcobeeBand.DEADBAND)
     }
+}
+
+/** Heat, cool, and auto are settings. Blank, off, and anything else are unknown. */
+fun parseSystemSetting(raw: String?): String? {
+    val text = raw?.trim()?.lowercase() ?: return null
+    return if (text == "heat" || text == "cool" || text == "auto") text else null
 }
 
 private fun closerSetpoint(indoor: Double, cool: Double?, heat: Double?): Double? {
