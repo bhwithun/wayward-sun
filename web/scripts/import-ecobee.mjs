@@ -11,7 +11,9 @@
  * Refuses to write unless neon.branch_id matches ECOBEE_BRANCH_ID.
  * Production branch br-green-wind-b4v3k3gk also requires
  * ECOBEE_CONFIRM_PRODUCTION=backup-done, and only after a backup.
- * Applies web/db/004_ecobee.sql, 005_ecobee_runtime.sql, and 007_ecobee_system_setting.sql before the upsert.
+ * Applies web/db/004_ecobee.sql, 005_ecobee_runtime.sql, 007_ecobee_system_setting.sql, and
+ * 008_ecobee_phase.sql before the upsert. Calendar Event and Program Mode feed the generated
+ * phase column (home / away / sleep); exports without those columns leave them as they are.
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -57,7 +59,7 @@ if (actualBranch === PROD_BRANCH_ID && process.env.ECOBEE_CONFIRM_PRODUCTION !==
   process.exit(1);
 }
 
-for (const file of ["004_ecobee.sql", "005_ecobee_runtime.sql", "007_ecobee_system_setting.sql"]) {
+for (const file of ["004_ecobee.sql", "005_ecobee_runtime.sql", "007_ecobee_system_setting.sql", "008_ecobee_phase.sql"]) {
   const migration = readFileSync(resolve(here, "../db", file), "utf8");
   const statement = migration
     .split("\n")
@@ -69,13 +71,14 @@ for (const file of ["004_ecobee.sql", "005_ecobee_runtime.sql", "007_ecobee_syst
 
 const rows = parseEcobeeCsv(readFileSync(csvPath, "utf8"));
 const hasRuntime = rows.hasRuntime === true;
+const hasPhase = rows.hasPhase === true;
 let written = 0;
 for (let offset = 0; offset < rows.length; offset += BATCH) {
   const batch = rows.slice(offset, offset + BATCH);
   await sql`
     INSERT INTO ecobee_samples (
       sampled_at, indoor_f, cool_set_f, heat_set_f, system_mode, system_setting,
-      heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f
+      heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f, calendar_event, program_mode
     )
     SELECT * FROM unnest(
       ${batch.map((row) => row.sampledAt)}::timestamptz[],
@@ -88,10 +91,12 @@ for (let offset = 0; offset < rows.length; offset += BATCH) {
       ${batch.map((row) => row.auxHeatSec)}::int[],
       ${batch.map((row) => row.coolSec)}::int[],
       ${batch.map((row) => row.fanSec)}::int[],
-      ${batch.map((row) => row.outdoorF)}::float8[]
+      ${batch.map((row) => row.outdoorF)}::float8[],
+      ${batch.map((row) => row.calendarEvent)}::text[],
+      ${batch.map((row) => row.programMode)}::text[]
     ) AS t(
       sampled_at, indoor_f, cool_set_f, heat_set_f, system_mode, system_setting,
-      heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f
+      heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f, calendar_event, program_mode
     )
     ON CONFLICT (sampled_at) DO UPDATE SET
       indoor_f = EXCLUDED.indoor_f,
@@ -103,7 +108,9 @@ for (let offset = 0; offset < rows.length; offset += BATCH) {
       aux_heat_sec = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.aux_heat_sec ELSE ecobee_samples.aux_heat_sec END,
       cool_sec = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.cool_sec ELSE ecobee_samples.cool_sec END,
       fan_sec = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.fan_sec ELSE ecobee_samples.fan_sec END,
-      outdoor_f = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.outdoor_f ELSE ecobee_samples.outdoor_f END
+      outdoor_f = CASE WHEN ${hasRuntime}::boolean THEN EXCLUDED.outdoor_f ELSE ecobee_samples.outdoor_f END,
+      calendar_event = CASE WHEN ${hasPhase}::boolean THEN EXCLUDED.calendar_event ELSE ecobee_samples.calendar_event END,
+      program_mode = CASE WHEN ${hasPhase}::boolean THEN EXCLUDED.program_mode ELSE ecobee_samples.program_mode END
   `;
   written += batch.length;
   if (written % 10000 === 0 || written === rows.length) {

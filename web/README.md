@@ -27,7 +27,7 @@ There is no device `PUT` and no manual refresh.
 
 ## Ecobee
 
-`GET /history` adds an `ecobee` array (`t`, `indoorF`, `coolF`, `heatF`) from `ecobee_samples`. If that table is missing, the array is empty and the rest of history still returns. The chart compares each 5-minute indoor temperature with the cool setpoint, then the heat setpoint. Above cool fills blue, below heat fills red, and the deadband between them is unfilled. A gap longer than 15 minutes breaks the line.
+`GET /history` adds an `ecobee` array (`t`, `indoorF`, `coolF`, `heatF`, `phase`, and more) from `ecobee_samples`. If that table is missing, the array is empty and the rest of history still returns. The chart compares each 5-minute indoor temperature with the cool setpoint, then the heat setpoint. Above cool fills blue, below heat fills red, and the deadband between them is unfilled. A gap longer than 15 minutes breaks the line.
 
 Load a thermostat export only into a non-production branch until production has a backup:
 
@@ -37,6 +37,18 @@ DATABASE_URL='postgres://…' ECOBEE_BRANCH_ID='br-…' npm run import:ecobee --
 ```
 
 The script applies `db/004_ecobee.sql` if needed and upserts on `sampled_at`, so a later export can be imported again. `Date` and `Time` are America/New_York. Blank indoor rows are skipped. A cool or heat cell that is blank or `off` is stored as null. The script reads `neon.branch_id` and refuses to write unless it matches `ECOBEE_BRANCH_ID`. The production branch `br-green-wind-b4v3k3gk` also requires `ECOBEE_CONFIRM_PRODUCTION=backup-done`.
+
+### Setpoint phase colors
+
+The setpoint line is colored by the thermostat phase (`db/008_ecobee_phase.sql`). The export's `Calendar Event` and `Program Mode` are stored as `calendar_event` and `program_mode`; `phase` is a generated column derived from them:
+
+- **away**: Calendar Event contains `away` (case-insensitive, so `smartAway` and `smartAway(SmartRecovery)` count), or Program Mode is `Away`. An event wins over Program Mode.
+- **sleep**: Program Mode is `Sleep`.
+- **home**: everything else (Home, Afternoons, blank). `(SmartRecovery)` and `hold` events follow the Program Mode underneath.
+
+Colors (`PHASE_COLOR` in `src/lib/ecobee.ts`): Home `#E8A33D`, Away `#7A8FA6`, Sleep `#9B8FE0`. `/history` adds `phase` to each Ecobee row (`home`, `away`, `sleep`, or null before the column is filled; null draws as home). A database without migration 008 still works and draws everything as home. Hovering or tapping the chart shows a readout with the setpoint and phase. The legend under the chart lists the phases in view.
+
+The setpoint is drawn as flat horizontal segments (`setpointSegments` in `src/lib/ecobee.ts`). Each segment is one phase at one setpoint value, in that phase's color. A small gap separates segments: there is no vertical or diagonal connector where the phase changes, or where the setpoint value changes inside one phase. The hover/tap readout finds the sample whose slot covers the pointer, so it also works at and near those gaps.
 
 The preview branch that already holds the August 2025–November 2026 export is `ecobee-preview` (`br-curly-recipe-b41b1sp7`) on Neon project `wayward-sun` (`small-star-07106259`). Production `main` has not been migrated.
 2. Copy `.env.example` to `.env.local`. Set `DATABASE_URL`, `SOLCAST_API_KEY`, `SITE_LAT`, and `SITE_LNG` (the same place the phone uses).

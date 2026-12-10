@@ -6,9 +6,15 @@ import {
   ecobeeFillSegments,
   hvacRuns,
   hvacSummary,
+  nearestEcobeeSample,
   parseEcobeeSetpoint,
+  parsePhase,
+  phasesPresent,
+  setpointSegments,
+  ecobeeSampleAt,
   parseSystemSetting,
   prepareEcobee,
+  PHASE_COLOR,
   sharedFahrenheitRange,
   temperatureGrid,
   type EcobeeSample,
@@ -224,5 +230,120 @@ describe("ecobee geometry", () => {
     expect(range.min).toBeLessThan(10);
     expect(range.max).toBeGreaterThan(74);
     expect(sharedFahrenheitRange([70], [], t0, t0 + 1000, false)).toEqual({ min: -20, max: 100 });
+  });
+});
+
+describe("setpoint phases", () => {
+  const withPhase = (t: number, phase: string | null, heatF: number | null = 68): EcobeeSample => ({
+    t,
+    indoorF: 68,
+    coolF: 75,
+    heatF,
+    systemSetting: "heat",
+    phase,
+  });
+  const min = 5 * 60 * 1000;
+
+  it("reads away and sleep, and treats everything else as home", () => {
+    expect(parsePhase("away")).toBe("away");
+    expect(parsePhase(" Sleep ")).toBe("sleep");
+    expect(parsePhase("home")).toBe("home");
+    expect(parsePhase(null)).toBe("home");
+    expect(parsePhase("afternoons")).toBe("home");
+  });
+
+  it("carries the phase on the mark and keeps the System Setting setpoint", () => {
+    const mark = classifyEcobee(withPhase(t0, "away", 62));
+    expect(mark.phase).toBe("away");
+    expect(mark.setF).toBe(62);
+    expect(classifyEcobee(withPhase(t0, null)).phase).toBe("home");
+  });
+
+  it("draws one flat segment per phase and value, ending where the next begins", () => {
+    const marks = [
+      withPhase(t0, "sleep", 66),
+      withPhase(t0 + min, "sleep", 66),
+      withPhase(t0 + 2 * min, "home", 70),
+      withPhase(t0 + 3 * min, "home", 70),
+    ].map(classifyEcobee);
+    const segments = setpointSegments(marks);
+    expect(segments.map((segment) => [segment.phase, segment.setF])).toEqual([
+      ["sleep", 66],
+      ["home", 70],
+    ]);
+    expect(segments[0].start).toBe(t0);
+    expect(segments[0].end).toBe(t0 + 2 * min);
+    expect(segments[1].start).toBe(t0 + 2 * min);
+    // The last sample keeps its own 5-minute slot.
+    expect(segments[1].end).toBe(t0 + 4 * min);
+  });
+
+  it("breaks the segment when the setpoint value changes inside one phase", () => {
+    const marks = [
+      withPhase(t0, "home", 68),
+      withPhase(t0 + min, "home", 68),
+      withPhase(t0 + 2 * min, "home", 72),
+      withPhase(t0 + 3 * min, "home", 72),
+    ].map(classifyEcobee);
+    const segments = setpointSegments(marks);
+    expect(segments.map((segment) => [segment.phase, segment.setF, segment.start, segment.end])).toEqual([
+      ["home", 68, t0, t0 + 2 * min],
+      ["home", 72, t0 + 2 * min, t0 + 4 * min],
+    ]);
+  });
+
+  it("keeps a single-sample segment and breaks where there is no setpoint", () => {
+    const marks = [
+      withPhase(t0, "home"),
+      withPhase(t0 + min, "home"),
+      withPhase(t0 + 2 * min, "home", null),
+      withPhase(t0 + 3 * min, "away", 62),
+    ].map(classifyEcobee);
+    const segments = setpointSegments(marks);
+    expect(segments.map((segment) => [segment.phase, segment.start, segment.end])).toEqual([
+      ["home", t0, t0 + 2 * min],
+      ["away", t0 + 3 * min, t0 + 4 * min],
+    ]);
+  });
+
+  it("finds the sample under the pointer, including at segment gaps and in holes", () => {
+    const samples = [withPhase(t0, "home"), withPhase(t0 + min, "away"), withPhase(t0 + 2 * min, "away")];
+    // Anywhere inside a slot picks that slot's sample, even right at a phase change.
+    expect(ecobeeSampleAt(samples, t0 + min - 1)?.phase).toBe("home");
+    expect(ecobeeSampleAt(samples, t0 + min)?.phase).toBe("away");
+    expect(ecobeeSampleAt(samples, t0 + 2 * min + min / 2)?.phase).toBe("away");
+    // Just before the first sample, the nearest one within the allowed distance.
+    expect(ecobeeSampleAt(samples, t0 - 2 * min)?.phase).toBe("home");
+    expect(ecobeeSampleAt(samples, t0 + 60 * min)).toBeNull();
+    expect(ecobeeSampleAt([], t0)).toBeNull();
+  });
+
+  it("lists the phases in view in Home, Away, Sleep order", () => {
+    const samples = [withPhase(t0, "sleep"), withPhase(t0 + min, "away"), withPhase(t0 + 2 * min, null)];
+    expect(phasesPresent(samples, t0, t0 + 10 * min)).toEqual(["home", "away", "sleep"]);
+    expect(phasesPresent(samples, t0, t0 + 10 * min, t0 + min)).toEqual(["away", "sleep"]);
+  });
+
+  it("finds the nearest sample within the allowed distance", () => {
+    const samples = [withPhase(t0, "home"), withPhase(t0 + 10 * min, "away")];
+    expect(nearestEcobeeSample(samples, t0 + 7 * min)?.phase).toBe("away");
+    expect(nearestEcobeeSample(samples, t0 + 2 * min)?.phase).toBe("home");
+    expect(nearestEcobeeSample(samples, t0 + 60 * min, 15 * min)).toBeNull();
+    expect(nearestEcobeeSample([], t0)).toBeNull();
+  });
+
+  it("uses the agreed colors, readable on the dark page", () => {
+    expect(PHASE_COLOR).toEqual({ home: "#E8A33D", away: "#7A8FA6", sleep: "#9B8FE0" });
+    const luminance = (hex: string) => {
+      const channel = (offset: number) => {
+        const v = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+    };
+    for (const color of Object.values(PHASE_COLOR)) {
+      const ratio = (luminance(color) + 0.05) / (luminance("#0B1220") + 0.05);
+      expect(ratio).toBeGreaterThan(4.5);
+    }
   });
 });
