@@ -208,30 +208,77 @@ export function hvacRuns(samples: EcobeeSample[], from: number, to: number, now?
   return runs;
 }
 
+/** A flat piece of the setpoint: one phase at one setpoint value, from `start` up to `end`. */
+export type SetpointSegment = {
+  phase: EcobeePhase;
+  setF: number;
+  start: number;
+  /** Exclusive: the time of the first sample after this segment, or the end of the last sample's slot. */
+  end: number;
+};
+
+/** Setpoint values closer than this are the same level. */
+const SETPOINT_SAME_F = 0.05;
+/** Two samples farther apart than this are separated by a hole in the data. */
+const SLOT_MAX_MS = 20 * 60 * 1000;
+const SLOT_DEFAULT_MS = 5 * 60 * 1000;
+
 /**
- * Split one run of marks into stretches of the same phase, for stroking the
- * setpoint line. Each stretch after the first starts at the last mark of the
- * one before, so the line stays joined across a phase change. Marks without a
- * setpoint break the line, as before.
+ * One run of marks (no data holes) as flat setpoint segments for drawing.
+ * A segment is one phase at one setpoint value. It ends, leaving a gap, where
+ * the phase changes, where the setpoint value changes, or where the setpoint
+ * is missing. A single-sample segment still gets its slot, so it is drawn.
  */
-export function setpointStretches(run: EcobeeMark[]): Array<{ phase: EcobeePhase; marks: EcobeeMark[] }> {
-  const stretches: Array<{ phase: EcobeePhase; marks: EcobeeMark[] }> = [];
-  let current: { phase: EcobeePhase; marks: EcobeeMark[] } | null = null;
-  let previous: EcobeeMark | null = null;
-  for (const mark of run) {
+export function setpointSegments(run: EcobeeMark[]): SetpointSegment[] {
+  const out: SetpointSegment[] = [];
+  let current: SetpointSegment | null = null;
+  run.forEach((mark, index) => {
+    const next = run[index + 1];
+    const previous = run[index - 1];
+    const step = next
+      ? next.t - mark.t
+      : previous
+        ? mark.t - previous.t
+        : SLOT_DEFAULT_MS;
+    const slotEnd = mark.t + Math.min(SLOT_MAX_MS, Math.max(60 * 1000, step));
     if (mark.setF == null) {
       current = null;
-      previous = null;
-      continue;
+      return;
     }
-    if (current == null || mark.phase !== current.phase) {
-      current = { phase: mark.phase, marks: previous != null ? [previous] : [] };
-      stretches.push(current);
+    const sameLevel = current != null && Math.abs(current.setF - mark.setF) < SETPOINT_SAME_F;
+    if (current != null && current.phase === mark.phase && sameLevel) {
+      current.end = slotEnd;
+      return;
     }
-    current.marks.push(mark);
-    previous = mark;
+    current = { phase: mark.phase, setF: mark.setF, start: mark.t, end: slotEnd };
+    out.push(current);
+  });
+  return out;
+}
+
+/**
+ * The sample the pointer is over, for the hover/tap readout: the latest sample
+ * at or before t whose slot reaches t. A slot runs from its sample to the next
+ * one, or 5 minutes for the last sample. Gaps between drawn segments are not
+ * holes in the data, so the readout still works there. Inside a hole (more than
+ * 15 minutes to the next sample) the nearest sample within maxGapMs is used,
+ * and null when there is none.
+ */
+export function ecobeeSampleAt(samples: EcobeeSample[], t: number, maxGapMs = ECOBEE_GAP_MS): EcobeeSample | null {
+  let lo = 0;
+  let hi = samples.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].t <= t) lo = mid + 1;
+    else hi = mid;
   }
-  return stretches.filter((stretch) => stretch.marks.length >= 2);
+  const before = samples[lo - 1];
+  if (before != null) {
+    const next = samples[lo];
+    const slotEnd = next != null && next.t - before.t <= ECOBEE_GAP_MS ? next.t : before.t + SLOT_DEFAULT_MS;
+    if (t < slotEnd) return before;
+  }
+  return nearestEcobeeSample(samples, t, maxGapMs);
 }
 
 /** Phases that have a setpoint to draw in [from, to], in Home, Away, Sleep order. For the legend. */

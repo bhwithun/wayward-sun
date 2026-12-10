@@ -10,7 +10,8 @@ import {
   parseEcobeeSetpoint,
   parsePhase,
   phasesPresent,
-  setpointStretches,
+  setpointSegments,
+  ecobeeSampleAt,
   parseSystemSetting,
   prepareEcobee,
   PHASE_COLOR,
@@ -258,32 +259,63 @@ describe("setpoint phases", () => {
     expect(classifyEcobee(withPhase(t0, null)).phase).toBe("home");
   });
 
-  it("splits the setpoint line by phase and keeps it joined", () => {
+  it("draws one flat segment per phase and value, ending where the next begins", () => {
     const marks = [
       withPhase(t0, "sleep", 66),
       withPhase(t0 + min, "sleep", 66),
       withPhase(t0 + 2 * min, "home", 70),
       withPhase(t0 + 3 * min, "home", 70),
     ].map(classifyEcobee);
-    const stretches = setpointStretches(marks);
-    expect(stretches.map((stretch) => stretch.phase)).toEqual(["sleep", "home"]);
-    expect(stretches[1].marks[0].t).toBe(t0 + min);
-    expect(stretches[1].marks).toHaveLength(3);
+    const segments = setpointSegments(marks);
+    expect(segments.map((segment) => [segment.phase, segment.setF])).toEqual([
+      ["sleep", 66],
+      ["home", 70],
+    ]);
+    expect(segments[0].start).toBe(t0);
+    expect(segments[0].end).toBe(t0 + 2 * min);
+    expect(segments[1].start).toBe(t0 + 2 * min);
+    // The last sample keeps its own 5-minute slot.
+    expect(segments[1].end).toBe(t0 + 4 * min);
   });
 
-  it("breaks the line where there is no setpoint", () => {
+  it("breaks the segment when the setpoint value changes inside one phase", () => {
+    const marks = [
+      withPhase(t0, "home", 68),
+      withPhase(t0 + min, "home", 68),
+      withPhase(t0 + 2 * min, "home", 72),
+      withPhase(t0 + 3 * min, "home", 72),
+    ].map(classifyEcobee);
+    const segments = setpointSegments(marks);
+    expect(segments.map((segment) => [segment.phase, segment.setF, segment.start, segment.end])).toEqual([
+      ["home", 68, t0, t0 + 2 * min],
+      ["home", 72, t0 + 2 * min, t0 + 4 * min],
+    ]);
+  });
+
+  it("keeps a single-sample segment and breaks where there is no setpoint", () => {
     const marks = [
       withPhase(t0, "home"),
       withPhase(t0 + min, "home"),
       withPhase(t0 + 2 * min, "home", null),
       withPhase(t0 + 3 * min, "away", 62),
-      withPhase(t0 + 4 * min, "away", 62),
     ].map(classifyEcobee);
-    const stretches = setpointStretches(marks);
-    expect(stretches.map((stretch) => [stretch.phase, stretch.marks.length])).toEqual([
-      ["home", 2],
-      ["away", 2],
+    const segments = setpointSegments(marks);
+    expect(segments.map((segment) => [segment.phase, segment.start, segment.end])).toEqual([
+      ["home", t0, t0 + 2 * min],
+      ["away", t0 + 3 * min, t0 + 4 * min],
     ]);
+  });
+
+  it("finds the sample under the pointer, including at segment gaps and in holes", () => {
+    const samples = [withPhase(t0, "home"), withPhase(t0 + min, "away"), withPhase(t0 + 2 * min, "away")];
+    // Anywhere inside a slot picks that slot's sample, even right at a phase change.
+    expect(ecobeeSampleAt(samples, t0 + min - 1)?.phase).toBe("home");
+    expect(ecobeeSampleAt(samples, t0 + min)?.phase).toBe("away");
+    expect(ecobeeSampleAt(samples, t0 + 2 * min + min / 2)?.phase).toBe("away");
+    // Just before the first sample, the nearest one within the allowed distance.
+    expect(ecobeeSampleAt(samples, t0 - 2 * min)?.phase).toBe("home");
+    expect(ecobeeSampleAt(samples, t0 + 60 * min)).toBeNull();
+    expect(ecobeeSampleAt([], t0)).toBeNull();
   });
 
   it("lists the phases in view in Home, Away, Sleep order", () => {

@@ -9,10 +9,10 @@ import {
   ecobeeFillSegments,
   hvacRuns,
   type HvacRun,
-  nearestEcobeeSample,
+  ecobeeSampleAt,
   parsePhase,
   prepareEcobee,
-  setpointStretches,
+  setpointSegments,
   sharedFahrenheitRange,
   temperatureGrid,
   type EcobeeSample,
@@ -141,10 +141,12 @@ export function PowerChart(props: Props) {
     const box = canvas.getBoundingClientRect();
     const x = event.clientX - box.left;
     const t = props.from + ((x - geo.left) / (geo.right - geo.left)) * (props.to - props.from);
-    const sample = nearestEcobeeSample(geo.ecobee, t, Number.POSITIVE_INFINITY);
-    const sampleX = sample ? geo.left + ((sample.t - props.from) / (props.to - props.from)) * (geo.right - geo.left) : 0;
-    // Only when the pointer is on the line (within 20 px), not over a hole in the data.
-    if (!sample || Math.abs(sampleX - x) > 20) return setReadout(null);
+    const sample = ecobeeSampleAt(geo.ecobee, t);
+    if (!sample) return setReadout(null);
+    const pxOf = (time: number) => geo.left + ((time - props.from) / (props.to - props.from)) * (geo.right - geo.left);
+    const sampleX = pxOf(sample.t);
+    // Only when the pointer is on the data (within 20 px of the sample), not over a hole.
+    if (Math.abs(sampleX - x) > 20) return setReadout(null);
     const mark = classifyEcobee(sample);
     const phase = parsePhase(sample.phase);
     setReadout({
@@ -708,22 +710,39 @@ function drawEcobee(
       ctx.stroke();
     }
     // The setpoint takes the color of its thermostat phase (Home, Away, Sleep).
+    // Each phase at one setpoint value is its own flat horizontal segment, with a
+    // gap where the phase or the value changes. Segments are never joined.
     ctx.lineWidth = 1.75;
     ctx.lineCap = "butt";
     ctx.lineJoin = "miter";
-    for (const stretch of setpointStretches(run)) {
-      ctx.strokeStyle = PHASE_COLOR[stretch.phase];
+    const segments = setpointSegments(run);
+    segments.forEach((segment, index) => {
+      let x1 = xOf(segment.start);
+      let x2 = xOf(segment.end);
+      const before = segments[index - 1];
+      const after = segments[index + 1];
+      if (before != null && Math.abs(before.end - segment.start) < 1000) x1 += gapPx(x2 - x1);
+      if (after != null && Math.abs(after.start - segment.end) < 1000) x2 -= gapPx(x2 - x1);
+      if (x2 - x1 < 1) {
+        // A very short segment keeps a visible sliver, centered.
+        const mid = (x1 + x2) / 2;
+        x1 = mid - 0.75;
+        x2 = mid + 0.75;
+      }
+      const y = yOf(segment.setF);
+      ctx.strokeStyle = PHASE_COLOR[segment.phase];
       ctx.beginPath();
-      stretch.marks.forEach((mark, index) => {
-        const x = xOf(mark.t);
-        const y = yOf(mark.setF as number);
-        if (index === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
       ctx.stroke();
-    }
+    });
     ctx.restore();
   }
+}
+
+/** Blank space taken off each side of a boundary between two setpoint segments. */
+function gapPx(segmentWidth: number): number {
+  return Math.min(3, Math.max(0, segmentWidth * 0.2));
 }
 
 function drawRuntimeLane(

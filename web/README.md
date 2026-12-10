@@ -48,6 +48,8 @@ The setpoint line is colored by the thermostat phase (`db/008_ecobee_phase.sql`)
 
 Colors (`PHASE_COLOR` in `src/lib/ecobee.ts`): Home `#E8A33D`, Away `#7A8FA6`, Sleep `#9B8FE0`. `/history` adds `phase` to each Ecobee row (`home`, `away`, `sleep`, or null before the column is filled; null draws as home). A database without migration 008 still works and draws everything as home. Hovering or tapping the chart shows a readout with the setpoint and phase. The legend under the chart lists the phases in view.
 
+The setpoint is drawn as flat horizontal segments (`setpointSegments` in `src/lib/ecobee.ts`). Each segment is one phase at one setpoint value, in that phase's color. A small gap separates segments: there is no vertical or diagonal connector where the phase changes, or where the setpoint value changes inside one phase. The hover/tap readout finds the sample whose slot covers the pointer, so it also works at and near those gaps.
+
 The preview branch that already holds the August 2025–November 2026 export is `ecobee-preview` (`br-curly-recipe-b41b1sp7`) on Neon project `wayward-sun` (`small-star-07106259`). Production `main` has not been migrated.
 2. Copy `.env.example` to `.env.local`. Set `DATABASE_URL`, `SOLCAST_API_KEY`, `SITE_LAT`, and `SITE_LNG` (the same place the phone uses).
 3. `npm install`, then `npm run dev`.
