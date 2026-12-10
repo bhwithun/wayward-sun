@@ -427,6 +427,8 @@ export type EcobeeRow = {
   fanSec?: number | null;
   outdoorF?: number | null;
   systemSetting?: string | null;
+  /** home, away, or sleep (db/008). Null when the export had no Calendar Event or Program Mode. */
+  phase?: string | null;
 };
 
 /**
@@ -434,6 +436,25 @@ export type EcobeeRow = {
  * History still returns; the indoor layer is empty until the import.
  */
 export async function loadEcobee(fromIso: string, toIso: string): Promise<EcobeeRow[]> {
+  try {
+    const rows = await sql()`
+      SELECT sampled_at, indoor_f, cool_set_f, heat_set_f, system_setting, phase,
+             heat_pump_sec, aux_heat_sec, cool_sec, fan_sec, outdoor_f
+      FROM ecobee_samples
+      WHERE sampled_at >= ${fromIso}::timestamptz
+        AND sampled_at < ${toIso}::timestamptz
+      ORDER BY sampled_at
+    `;
+    return (rows as Array<Record<string, unknown>>).map(mapEcobee);
+  } catch (error) {
+    if (isMissingPhase(error)) return loadEcobeeWithoutPhase(fromIso, toIso);
+    if (isMissingEcobeeTable(error)) return [];
+    throw error;
+  }
+}
+
+/** Same rows for a database that has not run db/008_ecobee_phase.sql. Every sample then reads as home. */
+async function loadEcobeeWithoutPhase(fromIso: string, toIso: string): Promise<EcobeeRow[]> {
   try {
     const rows = await sql()`
       SELECT sampled_at, indoor_f, cool_set_f, heat_set_f, system_setting,
@@ -514,6 +535,40 @@ export async function loadEcobeeBuckets(
              round(avg(cool_set_f)::numeric, 1) AS cool_set_f,
              round(avg(heat_set_f)::numeric, 1) AS heat_set_f,
              mode() WITHIN GROUP (ORDER BY system_setting) AS system_setting,
+             mode() WITHIN GROUP (ORDER BY phase) AS phase,
+             sum(heat_pump_sec) AS heat_pump_sec,
+             sum(aux_heat_sec) AS aux_heat_sec,
+             sum(cool_sec) AS cool_sec,
+             sum(fan_sec) AS fan_sec,
+             round(avg(outdoor_f)::numeric, 1) AS outdoor_f
+      FROM ecobee_samples
+      WHERE sampled_at >= ${fromIso}::timestamptz
+        AND sampled_at < ${toIso}::timestamptz
+      GROUP BY 1
+      ORDER BY 1
+    `;
+    return (rows as Array<Record<string, unknown>>).map(mapEcobee);
+  } catch (error) {
+    if (isMissingPhase(error)) return loadEcobeeBucketsWithoutPhase(fromIso, toIso, minutes);
+    if (isMissingEcobeeTable(error)) return [];
+    throw error;
+  }
+}
+
+/** Same buckets for a database that has not run db/008_ecobee_phase.sql. */
+async function loadEcobeeBucketsWithoutPhase(
+  fromIso: string,
+  toIso: string,
+  minutes: number
+): Promise<EcobeeRow[]> {
+  const width = `${Math.round(minutes)} minutes`;
+  try {
+    const rows = await sql()`
+      SELECT date_bin(${width}::interval, sampled_at, TIMESTAMPTZ '2000-01-01 00:00:00+00') AS sampled_at,
+             round(avg(indoor_f)::numeric, 1) AS indoor_f,
+             round(avg(cool_set_f)::numeric, 1) AS cool_set_f,
+             round(avg(heat_set_f)::numeric, 1) AS heat_set_f,
+             mode() WITHIN GROUP (ORDER BY system_setting) AS system_setting,
              sum(heat_pump_sec) AS heat_pump_sec,
              sum(aux_heat_sec) AS aux_heat_sec,
              sum(cool_sec) AS cool_sec,
@@ -577,6 +632,7 @@ function mapEcobee(row: Record<string, unknown>): EcobeeRow {
     fanSec: intOrNull(row.fan_sec),
     outdoorF: num(row.outdoor_f),
     systemSetting: textOrNull(row.system_setting),
+    phase: textOrNull(row.phase),
   };
 }
 
@@ -599,6 +655,12 @@ export function isMissingSystemSetting(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const message = error instanceof Error ? error.message : String(error);
   return /system_setting/i.test(message) && /does not exist/i.test(message);
+}
+
+export function isMissingPhase(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bphase\b/i.test(message) && /does not exist/i.test(message);
 }
 
 export function isMissingEcobeeTable(error: unknown): boolean {

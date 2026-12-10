@@ -10,7 +10,28 @@ export type EcobeeSample = {
   outdoorF?: number | null;
   /** Thermostat System Setting: heat, cool, auto, or off. Not System Mode. */
   systemSetting?: string | null;
+  /** Thermostat phase from Calendar Event and Program Mode (db/008). Null or missing counts as home. */
+  phase?: string | null;
 };
+
+export type EcobeePhase = "home" | "away" | "sleep";
+
+export const PHASES: readonly EcobeePhase[] = ["home", "away", "sleep"];
+
+export const PHASE_LABEL: Record<EcobeePhase, string> = { home: "Home", away: "Away", sleep: "Sleep" };
+
+/** Setpoint text and line colors. Dark theme only; all clear 4.5:1 on #0B1220. */
+export const PHASE_COLOR: Record<EcobeePhase, string> = {
+  home: "#E8A33D",
+  away: "#7A8FA6",
+  sleep: "#9B8FE0",
+};
+
+/** Normalize a stored phase. Anything unknown, and a missing value, is home. */
+export function parsePhase(raw: string | null | undefined): EcobeePhase {
+  const text = raw?.trim().toLowerCase();
+  return text === "away" || text === "sleep" ? text : "home";
+}
 
 export type SystemSetting = "heat" | "cool" | "auto";
 
@@ -54,6 +75,7 @@ export type EcobeeMark = {
   indoorF: number;
   setF: number | null;
   band: EcobeeBand;
+  phase: EcobeePhase;
 };
 
 /** A hole longer than this breaks the line and the fill. */
@@ -66,21 +88,22 @@ export function classifyEcobee(sample: EcobeeSample): EcobeeMark {
   const cool = finite(sample.coolF);
   const heat = finite(sample.heatF);
   const setting = parseSystemSetting(sample.systemSetting);
+  const phase = parsePhase(sample.phase);
   if (setting === "heat") {
     const band: EcobeeBand = heat != null && sample.indoorF < heat ? "heating" : "deadband";
-    return { t: sample.t, indoorF: sample.indoorF, setF: heat, band };
+    return { t: sample.t, indoorF: sample.indoorF, setF: heat, band, phase };
   }
   if (setting === "cool") {
     const band: EcobeeBand = cool != null && sample.indoorF > cool ? "cooling" : "deadband";
-    return { t: sample.t, indoorF: sample.indoorF, setF: cool, band };
+    return { t: sample.t, indoorF: sample.indoorF, setF: cool, band, phase };
   }
   if (cool != null && sample.indoorF > cool) {
-    return { t: sample.t, indoorF: sample.indoorF, setF: cool, band: "cooling" };
+    return { t: sample.t, indoorF: sample.indoorF, setF: cool, band: "cooling", phase };
   }
   if (heat != null && sample.indoorF < heat) {
-    return { t: sample.t, indoorF: sample.indoorF, setF: heat, band: "heating" };
+    return { t: sample.t, indoorF: sample.indoorF, setF: heat, band: "heating", phase };
   }
-  return { t: sample.t, indoorF: sample.indoorF, setF: closerSetpoint(sample.indoorF, cool, heat), band: "deadband" };
+  return { t: sample.t, indoorF: sample.indoorF, setF: closerSetpoint(sample.indoorF, cool, heat), band: "deadband", phase };
 }
 
 function closerSetpoint(indoor: number, cool: number | null, heat: number | null): number | null {
@@ -183,6 +206,60 @@ export function hvacRuns(samples: EcobeeSample[], from: number, to: number, now?
   });
   flush();
   return runs;
+}
+
+/**
+ * Split one run of marks into stretches of the same phase, for stroking the
+ * setpoint line. Each stretch after the first starts at the last mark of the
+ * one before, so the line stays joined across a phase change. Marks without a
+ * setpoint break the line, as before.
+ */
+export function setpointStretches(run: EcobeeMark[]): Array<{ phase: EcobeePhase; marks: EcobeeMark[] }> {
+  const stretches: Array<{ phase: EcobeePhase; marks: EcobeeMark[] }> = [];
+  let current: { phase: EcobeePhase; marks: EcobeeMark[] } | null = null;
+  let previous: EcobeeMark | null = null;
+  for (const mark of run) {
+    if (mark.setF == null) {
+      current = null;
+      previous = null;
+      continue;
+    }
+    if (current == null || mark.phase !== current.phase) {
+      current = { phase: mark.phase, marks: previous != null ? [previous] : [] };
+      stretches.push(current);
+    }
+    current.marks.push(mark);
+    previous = mark;
+  }
+  return stretches.filter((stretch) => stretch.marks.length >= 2);
+}
+
+/** Phases that have a setpoint to draw in [from, to], in Home, Away, Sleep order. For the legend. */
+export function phasesPresent(samples: EcobeeSample[], from: number, to: number, now?: number): EcobeePhase[] {
+  const seen = new Set<EcobeePhase>();
+  for (const sample of samples) {
+    if (sample.t < from || sample.t >= to || (now != null && sample.t > now)) continue;
+    if (classifyEcobee(sample).setF == null) continue;
+    seen.add(parsePhase(sample.phase));
+  }
+  return PHASES.filter((phase) => seen.has(phase));
+}
+
+/** The sample nearest to t, or null when none is within maxGapMs. Samples must be sorted by t. */
+export function nearestEcobeeSample(samples: EcobeeSample[], t: number, maxGapMs = ECOBEE_GAP_MS): EcobeeSample | null {
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  let best: EcobeeSample | null = null;
+  for (const candidate of [samples[lo - 1], samples[lo]]) {
+    if (candidate == null) continue;
+    if (best == null || Math.abs(candidate.t - t) < Math.abs(best.t - t)) best = candidate;
+  }
+  return best != null && Math.abs(best.t - t) <= maxGapMs ? best : null;
 }
 
 export function ecobeeFillSegments(run: EcobeeMark[]): EcobeeMark[][] {

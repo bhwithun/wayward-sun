@@ -2,7 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PowerChart, type ChartLayers } from "@/components/PowerChart";
-import { classifyEcobee, hvacPresence, hvacSummary, hvacSummaryLabel, type EcobeeSample } from "@/lib/ecobee";
+import {
+  PHASE_COLOR,
+  PHASE_LABEL,
+  classifyEcobee,
+  hvacPresence,
+  hvacSummary,
+  hvacSummaryLabel,
+  phasesPresent,
+  type EcobeePhase,
+  type EcobeeSample,
+} from "@/lib/ecobee";
 import {
   houseChipVisible,
   houseDaysOverlapping,
@@ -108,6 +118,7 @@ type EcobeeBody = {
   fanSec?: number | null;
   outdoorF?: number | null;
   systemSetting?: string | null;
+  phase?: string | null;
 };
 
 type HouseBody = { t: string; homeKw: number };
@@ -241,6 +252,7 @@ export function Dashboard({ version }: { version: string }) {
       : { from: selectedDay, days: 1 };
   const chart = chartModel(history, clock, chartFocus);
   const runtime = hvacPresence(chart.ecobee, chart.fromMs, chart.toMs, clock);
+  const phases = layers.ecobee ? phasesPresent(chart.ecobee, chart.fromMs, chart.toMs, clock) : [];
   const solarVisible = layers.solcast || layers.enphase;
   const houseAvailable = houseChipVisible(chart.house, chart.houseDays, chart.fromMs, chart.toMs);
   const housePeak = houseHalfHourPeak(chart.house, chart.fromMs, chart.toMs);
@@ -300,9 +312,7 @@ export function Dashboard({ version }: { version: string }) {
           </div>
           {layers.ecobee && (
             <div className="legend-row">
-              <span>
-                <i className="swatch hairline" style={{ background: "#FFF176" }} /> Setpoint
-              </span>
+              <PhaseSwatches phases={phases} />
               {chart.tooWarm && (
                 <span>
                   <i className="swatch" style={{ background: "rgba(77,163,255,0.40)" }} /> Too warm
@@ -365,6 +375,11 @@ export function Dashboard({ version }: { version: string }) {
           ecobee={chart.ecobee}
           house={chart.house}
         />
+        {phases.length > 0 && (
+          <p className="phase-legend" aria-label="Setpoint colors by thermostat phase">
+            <PhaseSwatches phases={phases} />
+          </p>
+        )}
         {layers.hvac && (
           <p className="muted hvac-summary" title="Aux heat is about $0.60 per runtime hour">
             {hvacSummaryLabel(hvacSummary(chart.ecobee, chart.fromMs, chart.toMs, clock))}
@@ -531,6 +546,7 @@ function chartModel(history: HistoryBody | null, clock: number, focus: { from: Y
       fanSec: sample.fanSec ?? null,
       outdoorF: sample.outdoorF ?? null,
       systemSetting: sample.systemSetting ?? null,
+      phase: sample.phase ?? null,
     }))
     .filter((sample) => Number.isFinite(sample.t) && sample.t >= fromMs && sample.t < toMs);
   const sun: SunSpan[] = (history?.sun ?? [])
@@ -605,6 +621,21 @@ function span(from: Ymd, to: Ymd): { from: string; to: string } {
     from: zonedTimeToUtc(from.year, from.month, from.day).toISOString(),
     to: zonedTimeToUtc(to.year, to.month, to.day).toISOString(),
   };
+}
+
+/** Setpoint line colors, one swatch per thermostat phase in view. */
+function PhaseSwatches({ phases }: { phases: EcobeePhase[] }) {
+  return (
+    <>
+      <span>Setpoint:</span>
+      {(phases.length > 0 ? phases : (["home"] as EcobeePhase[])).map((phase) => (
+        <span key={phase}>
+          <i className="swatch hairline" style={{ background: PHASE_COLOR[phase] }} />{" "}
+          <span style={{ color: PHASE_COLOR[phase] }}>{PHASE_LABEL[phase]}</span>
+        </span>
+      ))}
+    </>
+  );
 }
 
 function Chip({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {

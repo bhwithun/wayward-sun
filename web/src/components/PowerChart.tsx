@@ -1,12 +1,18 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { rateSteps, type RateSample, type RateVertex } from "@/lib/dte";
 import {
+  PHASE_COLOR,
+  PHASE_LABEL,
+  classifyEcobee,
   ecobeeFillSegments,
   hvacRuns,
   type HvacRun,
+  nearestEcobeeSample,
+  parsePhase,
   prepareEcobee,
+  setpointStretches,
   sharedFahrenheitRange,
   temperatureGrid,
   type EcobeeSample,
@@ -32,7 +38,6 @@ const PRECIP = "rgba(77, 208, 200, 0.40)";
 const BUY = { r: 229, g: 127, b: 216 };
 const SELL = { r: 123, g: 216, b: 143 };
 const TEMP = "#E6E1F0";
-const SETPOINT = "#FFF176";
 const TOO_WARM = "#4DA3FF";
 const TOO_COOL = "#FF9800";
 const HEAT_PUMP = "#00897B";
@@ -73,23 +78,129 @@ type Props = {
   house?: HouseSample[];
 };
 
+/** Where the chart drew things, so a pointer position can be turned back into a time and a temperature. */
+type Geometry = {
+  left: number;
+  right: number;
+  yTemp: (temp: number) => number;
+  /** Ecobee samples up to now, sorted by time. */
+  ecobee: EcobeeSample[];
+};
+
+type Readout = {
+  /** Pixel position inside the chart box. */
+  x: number;
+  y: number;
+  width: number;
+  time: string;
+  setpoint: number | null;
+  indoor: number;
+  phase: string;
+  color: string;
+};
+
+const READOUT_TIME = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Detroit",
+  weekday: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function PowerChart(props: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const geometry = useRef<Geometry | null>(null);
+  const [readout, setReadout] = useState<Readout | null>(null);
 
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const draw = () => paint(canvas, props);
+    const draw = () => {
+      geometry.current = paint(canvas, props);
+    };
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
     return () => observer.disconnect();
   }, [props]);
 
-  return <canvas ref={ref} className="chart" aria-label="Solcast, Enphase, weather, rates, and indoor temperature chart" />;
+  // A tap outside the chart closes the readout that a touch left open.
+  useEffect(() => {
+    if (!readout) return;
+    const close = (event: PointerEvent) => {
+      if (event.target !== ref.current) setReadout(null);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [readout]);
+
+  // Mouse hover, touch tap or drag: name the phase of the setpoint under the pointer.
+  const showReadout = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const canvas = ref.current;
+    const geo = geometry.current;
+    if (!canvas || !geo || !props.layers.ecobee || geo.right <= geo.left) return setReadout(null);
+    const box = canvas.getBoundingClientRect();
+    const x = event.clientX - box.left;
+    const t = props.from + ((x - geo.left) / (geo.right - geo.left)) * (props.to - props.from);
+    const sample = nearestEcobeeSample(geo.ecobee, t, Number.POSITIVE_INFINITY);
+    const sampleX = sample ? geo.left + ((sample.t - props.from) / (props.to - props.from)) * (geo.right - geo.left) : 0;
+    // Only when the pointer is on the line (within 20 px), not over a hole in the data.
+    if (!sample || Math.abs(sampleX - x) > 20) return setReadout(null);
+    const mark = classifyEcobee(sample);
+    const phase = parsePhase(sample.phase);
+    setReadout({
+      x: sampleX,
+      y: geo.yTemp(mark.setF ?? sample.indoorF),
+      width: box.width,
+      time: READOUT_TIME.format(new Date(sample.t)),
+      setpoint: mark.setF,
+      indoor: sample.indoorF,
+      phase: PHASE_LABEL[phase],
+      color: PHASE_COLOR[phase],
+    });
+  };
+
+  return (
+    <div className="chart-box">
+      <canvas
+        ref={ref}
+        className="chart"
+        aria-label="Solcast, Enphase, weather, rates, and indoor temperature chart"
+        onPointerMove={showReadout}
+        onPointerDown={showReadout}
+        onPointerLeave={(event) => {
+          if (event.pointerType === "mouse") setReadout(null);
+        }}
+      />
+      {readout && (
+        <div
+          className={`chart-readout${readout.x > readout.width / 2 ? " left" : ""}`}
+          style={{ left: readout.x, top: Math.max(4, readout.y - 8) }}
+          role="status"
+        >
+          <i className="chart-readout-dot" style={{ background: readout.color }} />
+          <span className="chart-readout-time">{readout.time}</span>
+          <span>
+            {readout.setpoint != null ? (
+              <>
+                Setpoint <b style={{ color: readout.color }}>{formatDegrees(readout.setpoint)}</b>
+              </>
+            ) : (
+              "No setpoint"
+            )}
+          </span>
+          <span style={{ color: readout.color }}>{readout.phase}</span>
+          <span className="chart-readout-indoor">Indoor {formatDegrees(readout.indoor)}</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
-function paint(canvas: HTMLCanvasElement, props: Props) {
+function formatDegrees(value: number): string {
+  return `${Math.round(value * 10) / 10}°F`;
+}
+
+function paint(canvas: HTMLCanvasElement, props: Props): Geometry | null {
   const parent = canvas.parentElement;
   canvas.style.width = "100%";
   canvas.style.maxWidth = "100%";
@@ -101,7 +212,7 @@ function paint(canvas: HTMLCanvasElement, props: Props) {
   canvas.height = Math.round(height * dpr);
   canvas.style.height = `${height}px`;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return null;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
@@ -265,6 +376,7 @@ function paint(canvas: HTMLCanvasElement, props: Props) {
     ctx.lineTo(nowX, bottom);
     ctx.stroke();
   }
+  return { left, right, yTemp, ecobee: [...ecobee].sort((a, b) => a.t - b.t) };
 }
 
 function drawDayColumns(
@@ -595,27 +707,21 @@ function drawEcobee(
       });
       ctx.stroke();
     }
-    ctx.strokeStyle = SETPOINT;
-    ctx.lineWidth = 1.5;
+    // The setpoint takes the color of its thermostat phase (Home, Away, Sleep).
+    ctx.lineWidth = 1.75;
     ctx.lineCap = "butt";
     ctx.lineJoin = "miter";
-    ctx.beginPath();
-    let drawing = false;
-    for (const mark of run) {
-      if (mark.setF == null) {
-        drawing = false;
-        continue;
-      }
-      const x = xOf(mark.t);
-      const y = yOf(mark.setF);
-      if (!drawing) {
-        ctx.moveTo(x, y);
-        drawing = true;
-      } else {
-        ctx.lineTo(x, y);
-      }
+    for (const stretch of setpointStretches(run)) {
+      ctx.strokeStyle = PHASE_COLOR[stretch.phase];
+      ctx.beginPath();
+      stretch.marks.forEach((mark, index) => {
+        const x = xOf(mark.t);
+        const y = yOf(mark.setF as number);
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
     }
-    ctx.stroke();
     ctx.restore();
   }
 }

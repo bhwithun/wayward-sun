@@ -101,4 +101,27 @@ describe("ecobee csv", () => {
       coolSec: 135,
     });
   });
+  it("reads Calendar Event and Program Mode when the export has them", () => {
+    const csv = [
+      "Date,Time,System Setting,System Mode,Calendar Event,Program Mode,Cool Set Temp (F),Heat Set Temp (F),Current Temp (F)",
+      "2026-12-04,10:00:00,heat,heatOff,smartAway,Home,75,62,66.0",
+      "2026-12-04,10:05:00,heat,heatOff,,Sleep,75,66,66.0",
+      "2026-12-04,10:10:00,heat,heatOff,(SmartRecovery),,75,66,66.0",
+    ].join("\n");
+    const rows = parseEcobeeCsv(csv);
+    expect(rows.hasPhase).toBe(true);
+    expect(rows[0]).toMatchObject({ calendarEvent: "smartAway", programMode: "Home" });
+    expect(rows[1]).toMatchObject({ calendarEvent: null, programMode: "Sleep" });
+    expect(rows[2]).toMatchObject({ calendarEvent: "(SmartRecovery)", programMode: null });
+  });
+
+  it("marks an export without those columns so the import keeps stored values", () => {
+    const csv = [
+      "Date,Time,System Mode,Cool Set Temp (F),Heat Set Temp (F),Current Temp (F)",
+      "2026-11-08,06:00:00,heatOff,75,66,65.0",
+    ].join("\n");
+    const rows = parseEcobeeCsv(csv);
+    expect(rows.hasPhase).toBe(false);
+    expect(rows[0]).toMatchObject({ calendarEvent: null, programMode: null });
+  });
 });

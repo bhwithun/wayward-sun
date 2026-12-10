@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMissingEcobeeRuntime, isMissingEcobeeTable, isMissingSystemSetting, isoDate } from "./store";
+import { isMissingEcobeeRuntime, isMissingEcobeeTable, isMissingPhase, isMissingSystemSetting, isoDate } from "./store";
 
 describe("isoDate", () => {
   it("keeps a date-only string", () => {
@@ -32,5 +32,13 @@ describe("ecobee table", () => {
     const error = new Error('column "system_setting" does not exist');
     expect(isMissingSystemSetting(error)).toBe(true);
     expect(isMissingEcobeeRuntime(error)).toBe(false);
+  });
+});
+
+describe("missing phase column", () => {
+  it("matches only a missing phase column", () => {
+    expect(isMissingPhase(new Error('column "phase" does not exist'))).toBe(true);
+    expect(isMissingPhase(new Error('column "system_setting" does not exist'))).toBe(false);
+    expect(isMissingPhase(new Error("connection reset"))).toBe(false);
   });
 });

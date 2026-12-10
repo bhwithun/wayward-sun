@@ -85,7 +85,7 @@ export function parseEcobeeCsv(text) {
     if (trimmed !== "" && !trimmed.startsWith("#")) break;
     headerLine += 1;
   }
-  if (headerLine >= lines.length) return Object.assign([], { hasRuntime: false });
+  if (headerLine >= lines.length) return Object.assign([], { hasRuntime: false, hasPhase: false });
   const header = splitCsv(lines[headerLine]);
   const column = (name) => {
     const index = header.indexOf(name);
@@ -100,6 +100,8 @@ export function parseEcobeeCsv(text) {
   const timeIndex = column("Time");
   const modeIndex = column("System Mode");
   const settingIndex = optional("System Setting");
+  const eventIndex = optional("Calendar Event");
+  const programIndex = optional("Program Mode");
   const coolIndex = column("Cool Set Temp (F)");
   const heatIndex = column("Heat Set Temp (F)");
   const indoorIndex = column("Current Temp (F)");
@@ -109,6 +111,8 @@ export function parseEcobeeCsv(text) {
   const fanIndex = optional("Fan (sec)");
   const outdoorIndex = optional("Outdoor Temp (F)");
   const hasRuntime = heatPumpIndex != null || auxIndex != null || coolRunIndex != null;
+  // Older exports have no Calendar Event / Program Mode. The import then leaves those columns alone.
+  const hasPhase = eventIndex != null || programIndex != null;
   const rows = [];
   for (let lineNumber = headerLine + 1; lineNumber < lines.length; lineNumber += 1) {
     const line = lines[lineNumber];
@@ -133,6 +137,7 @@ export function parseEcobeeCsv(text) {
     const mode = cells[modeIndex]?.trim() || null;
     const setting = settingIndex == null ? null : cells[settingIndex]?.trim() || null;
     const cell = (index) => (index == null ? null : cells[index]);
+    const text = (index) => (index == null ? null : cells[index]?.trim() || null);
     const heatStageSec = parseSeconds(cell(heatPumpIndex));
     const auxColSec = parseSeconds(cell(auxIndex));
     const { heatPumpSec, auxHeatSec } = classifyHeatRuntime(mode, heatStageSec, auxColSec, auxIndex != null);
@@ -143,6 +148,8 @@ export function parseEcobeeCsv(text) {
       heatSetF: parseEcobeeSetpoint(cells[heatIndex]),
       systemMode: mode,
       systemSetting: setting,
+      calendarEvent: text(eventIndex),
+      programMode: text(programIndex),
       heatPumpSec,
       auxHeatSec,
       coolSec: parseSeconds(cell(coolRunIndex)),
@@ -152,7 +159,7 @@ export function parseEcobeeCsv(text) {
   }
   const unique = new Map();
   for (const row of rows) unique.set(row.sampledAt, row);
-  return Object.assign([...unique.values()], { hasRuntime });
+  return Object.assign([...unique.values()], { hasRuntime, hasPhase });
 }
 
 function splitCsv(line) {
