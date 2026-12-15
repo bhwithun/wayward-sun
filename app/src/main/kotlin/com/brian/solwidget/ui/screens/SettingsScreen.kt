@@ -87,22 +87,9 @@ fun SettingsScreen(
                 singleLine = true,
                 supportingText = { Text("Gas cost for aux heat. About $0.60/h on Consumers Energy.") }
             )
-            OutlinedTextField(
-                value = state.placeQuery,
-                onValueChange = viewModel::onPlaceQueryChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("City or ZIP for weather") },
-                singleLine = true
-            )
-            if (state.placeLabel.isNotBlank()) {
-                Text(
-                    "Resolved: ${state.placeLabel}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SolColors.Live
-                )
-            }
             Text(
-                "Weather uses Open-Meteo (no extra API key) and does not count against the Solcast daily limit.",
+                "Weather is always for home, Livonia, MI 48154. " +
+                    "It uses Open-Meteo (no extra API key) and does not count against the Solcast daily limit.",
                 style = MaterialTheme.typography.bodySmall,
                 color = SolColors.Muted
             )

@@ -17,8 +17,6 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val cacheUrl: String = AppStorage.DEFAULT_CACHE_URL,
     val resourceId: String = AppStorage.DEFAULT_RESOURCE_ID,
-    val placeQuery: String = "",
-    val placeLabel: String = "",
     val saved: Boolean = false,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
@@ -39,8 +37,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     cacheUrl = storage.cacheUrlOnce(),
                     resourceId = storage.resourceIdOnce(),
-                    placeQuery = storage.placeQueryOnce(),
-                    placeLabel = storage.placeLabelOnce(),
                     gasDollars = String.format("%.2f", storage.gasAuxDollarsOnce())
                 )
             }
@@ -59,10 +55,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(gasDollars = value, saved = false, errorMessage = null) }
     }
 
-    fun onPlaceQueryChange(value: String) {
-        _uiState.update { it.copy(placeQuery = value, saved = false, errorMessage = null) }
-    }
-
     fun save() {
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
@@ -74,15 +66,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 }
                 storage.setGasAuxDollars(gas)
                 repo.saveSettings(_uiState.value.cacheUrl, _uiState.value.resourceId)
-                val query = _uiState.value.placeQuery.trim()
-                if (query.isBlank()) {
-                    storage.clearPlace()
-                    _uiState.update { it.copy(placeLabel = "") }
-                } else {
-                    val place = weatherRepo.resolveAndSavePlace(query)
-                    _uiState.update { it.copy(placeLabel = place.label) }
-                    weatherRepo.refresh(force = true)
-                }
+                // Weather location is fixed to home (48154), so saving only refreshes it.
+                weatherRepo.refresh(force = true)
                 RefreshScheduler.ensure(getApplication())
                 repo.refresh(force = true)
                 WidgetUpdater.updateAll(getApplication())
