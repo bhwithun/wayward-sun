@@ -1092,7 +1092,6 @@ private fun ExpandedChart(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("fullscreen-pager")
-                        .background(SolColors.Panel)
                         .fullscreenChartTap(
                             enabled = chartGestures,
                             onTap = controls.onChartTap
@@ -1104,7 +1103,7 @@ private fun ExpandedChart(
                 ) { index ->
                     val page = pages.getOrNull(index) ?: return@HorizontalPager
                     Box(
-                        Modifier.fillMaxSize().background(SolColors.Panel),
+                        Modifier.fillMaxSize(),
                         content = page.content
                     )
                 }
@@ -1316,7 +1315,6 @@ private fun ChartFrame(
             )
             .onGloballyPositioned { coords -> onBounds?.invoke(coords.boundsInRoot()) }
             .then(if (expanded) Modifier else Modifier.clip(RoundedCornerShape(20.dp)))
-            .background(SolColors.Panel)
             .padding(if (expanded) 0.dp else 8.dp)
             .then(if (onTap != null) Modifier.chartTap(onTap) else Modifier),
         content = content

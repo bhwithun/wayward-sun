@@ -169,7 +169,7 @@ button.gold { background: #F5C542; color: #1A1403; }
   border-radius: 12px;
   padding: 14px 16px;
 }
-.chart-wrap { margin-top: 8px; max-width: 100%; min-width: 0; }
+.chart-wrap { margin-top: 8px; max-width: 100%; min-width: 0; background: transparent; }
 .chart { width: 100%; max-width: 100%; height: auto; display: block; }
 .legend { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: 13px; }
 .legend-row { display: flex; gap: 14px; flex-wrap: nowrap; align-items: center; white-space: nowrap; }

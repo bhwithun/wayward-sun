@@ -1,12 +1,15 @@
 package com.brian.solwidget.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.LinearGradient
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -587,7 +590,7 @@ private fun drawTempRangeLabel(
         textAlign = Paint.Align.CENTER
     }
     val text = if (!compact) range.label else compactTemp(range)
-    canvas.drawText(text, centerX, baselineY, paint(SolColors.Ink.toArgb()))
+    canvas.widgetText(text, centerX, baselineY, paint(SolColors.Ink.toArgb()))
 }
 
 private fun drawDemoWatermark(
@@ -951,6 +954,53 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEcobeeLines(
     }
 }
 
+// Widget chart halo, so labels and lines stay legible on any wallpaper.
+// A single soft shadow (the spec's 0 1px 3px, black at 60%) left light labels washed
+// out on a white wallpaper, so each label and line is drawn over stacked blurred black
+// copies: one tight dark outline (blur 1dp, drawn twice) and one soft shadow
+// (blur 3dp, 1dp down). Over a dark wallpaper the black copies barely show.
+private const val WIDGET_SHADOW = 0x99000000.toInt()
+private const val WIDGET_HALO = 0xE6000000.toInt()
+private const val WIDGET_SHADOW_BLUR = 3f * BITMAP_PX_PER_DP
+private const val WIDGET_HALO_BLUR = 1f * BITMAP_PX_PER_DP
+private const val WIDGET_SHADOW_DY = 1f * BITMAP_PX_PER_DP
+
+private fun Paint.widgetHalo(color: Int, blur: Float) = Paint(this).apply {
+    clearShadowLayer()
+    this.color = color
+    maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+}
+
+private fun AndroidCanvas.widgetText(text: String, x: Float, y: Float, paint: Paint) {
+    val soft = paint.widgetHalo(WIDGET_SHADOW, WIDGET_SHADOW_BLUR)
+    val tight = paint.widgetHalo(WIDGET_HALO, WIDGET_HALO_BLUR)
+    drawText(text, x, y + WIDGET_SHADOW_DY, soft)
+    drawText(text, x, y, tight)
+    drawText(text, x, y, tight)
+    drawText(text, x, y, paint)
+}
+
+private fun AndroidCanvas.widgetLine(x1: Float, y1: Float, x2: Float, y2: Float, paint: Paint) {
+    val soft = paint.widgetHalo(WIDGET_SHADOW, WIDGET_SHADOW_BLUR)
+    val tight = paint.widgetHalo(WIDGET_HALO, WIDGET_HALO_BLUR)
+    drawLine(x1, y1 + WIDGET_SHADOW_DY, x2, y2 + WIDGET_SHADOW_DY, soft)
+    drawLine(x1, y1, x2, y2, tight)
+    drawLine(x1, y1, x2, y2, tight)
+    drawLine(x1, y1, x2, y2, paint)
+}
+
+private fun AndroidCanvas.widgetPath(path: Path, paint: Paint) {
+    val soft = paint.widgetHalo(WIDGET_SHADOW, WIDGET_SHADOW_BLUR)
+    val tight = paint.widgetHalo(WIDGET_HALO, WIDGET_HALO_BLUR)
+    save()
+    translate(0f, WIDGET_SHADOW_DY)
+    drawPath(path, soft)
+    restore()
+    drawPath(path, tight)
+    drawPath(path, tight)
+    drawPath(path, paint)
+}
+
 object ChartBitmapRenderer {
     fun render(
         points: List<PowerPoint>,
@@ -1054,7 +1104,7 @@ object ChartBitmapRenderer {
         }
 
         val grid = Paint().apply {
-            color = 0x334A6288
+            color = 0x40FFFFFF
             strokeWidth = 1.5f
             isAntiAlias = true
         }
@@ -1070,6 +1120,15 @@ object ChartBitmapRenderer {
             textSize = 26f
             isAntiAlias = true
         }
+        // °F axis labels: near-white, medium weight, same halo as the day labels.
+        val tempLabelPaint = Paint(unitPaint).apply {
+            color = 0xFFF3EFE6.toInt()
+            typeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Typeface.create(Typeface.DEFAULT, 500, false)
+            } else {
+                Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+        }
         if (showTempLabels) {
             for (tick in tempGrid.ticks) {
                 val y = yOfTemp(tick)
@@ -1079,20 +1138,20 @@ object ChartBitmapRenderer {
                     abs(tick - tempMin) < 0.01 -> bottom
                     else -> y + 8f
                 }
-                canvas.drawText(formatTempBound(tick), 2f, labelY, unitPaint)
+                canvas.widgetText(formatTempBound(tick), 2f, labelY, tempLabelPaint)
             }
         }
         when (units) {
             AxisUnits.SOLAR -> {
-                canvas.drawText("8 kW", 2f, top + 16f, unitPaint)
-                canvas.drawText("4 kW", 2f, yOf(4.0) + 8f, unitPaint)
-                canvas.drawText("0 kW", 2f, bottom, unitPaint)
+                canvas.widgetText("8 kW", 2f, top + 16f, unitPaint)
+                canvas.widgetText("4 kW", 2f, yOf(4.0) + 8f, unitPaint)
+                canvas.widgetText("0 kW", 2f, bottom, unitPaint)
             }
             AxisUnits.TEMP -> Unit
             AxisUnits.PRECIP -> {
-                canvas.drawText("100%", 2f, top + 16f, unitPaint)
-                canvas.drawText("50%", 2f, yOfPop(50.0) + 8f, unitPaint)
-                canvas.drawText("0%", 2f, bottom, unitPaint)
+                canvas.widgetText("100%", 2f, top + 16f, unitPaint)
+                canvas.widgetText("50%", 2f, yOfPop(50.0) + 8f, unitPaint)
+                canvas.widgetText("0%", 2f, bottom, unitPaint)
             }
             AxisUnits.RATES, AxisUnits.NONE -> Unit
         }
@@ -1145,11 +1204,11 @@ object ChartBitmapRenderer {
         for (index in labelPlan.visible) {
             val shown = columnDays[index]
             val labelX = columns[index].center
-            canvas.drawText(DayLabel.format(shown.atStartOfDay(zone)), labelX, dayBaseline, dayPaint)
+            canvas.widgetText(DayLabel.format(shown.atStartOfDay(zone)), labelX, dayBaseline, dayPaint)
             if (layers.power) {
                 val totals = dayTotals[shown]
                 if (totals?.complete == true) {
-                    canvas.drawText(Formatters.kwh(totals.energyKwh), labelX, height - 8f, kwhPaint)
+                    canvas.widgetText(Formatters.kwh(totals.energyKwh), labelX, height - 8f, kwhPaint)
                 }
             }
             val temps = tempRanges[shown]
@@ -1196,7 +1255,7 @@ object ChartBitmapRenderer {
             isAntiAlias = true
         }
         val nowX = xOf(now).coerceIn(left, right)
-        canvas.drawLine(nowX, top, nowX, bottom, nowPaint)
+        canvas.widgetLine(nowX, top, nowX, bottom, nowPaint)
         if (isDemo) {
             drawDemoWatermark(canvas, left, top, right, bottom)
         }
@@ -1230,7 +1289,7 @@ object ChartBitmapRenderer {
                 val y = yOf(vertex.kw)
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            canvas.drawPath(path, paint)
+            canvas.widgetPath(path, paint)
         }
         val capPaint = Paint().apply {
             isAntiAlias = true
@@ -1312,7 +1371,7 @@ object ChartBitmapRenderer {
                 pathEffect = DashPathEffect(floatArrayOf(3.5f, 7f), 0f)
             }
         }
-        canvas.drawPath(linePath, linePaint)
+        canvas.widgetPath(linePath, linePaint)
     }
 
     private fun drawAndroidRateArea(
@@ -1409,7 +1468,7 @@ object ChartBitmapRenderer {
                 paint.strokeWidth = stroke
                 paint.strokeCap = if (night) Paint.Cap.BUTT else Paint.Cap.ROUND
                 paint.pathEffect = if (night) nightDash else null
-                canvas.drawLine(xStart, yStart, xEnd, yEnd, paint)
+                canvas.widgetLine(xStart, yStart, xEnd, yEnd, paint)
             }
         }
     }
@@ -1505,7 +1564,7 @@ object ChartBitmapRenderer {
                     val y = yOfTemp(mark.indoorF)
                     if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
-                canvas.drawPath(path, edge)
+                canvas.widgetPath(path, edge)
             }
             val path = Path()
             var drawing = false
@@ -1524,7 +1583,7 @@ object ChartBitmapRenderer {
                     path.lineTo(x, y)
                 }
             }
-            canvas.drawPath(path, setpoint)
+            canvas.widgetPath(path, setpoint)
         }
     }
 }

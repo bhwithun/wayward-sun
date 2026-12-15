@@ -16,7 +16,7 @@ object SolColors {
     val Capacity = Color(0xFFD7DEEA)
     val Ink = Color(0xFFE8EEF7)
     val Muted = Color(0xFF9AA8BF)
-    val Grid = Color(0x334A6288)
+    val Grid = Color(0x26FFFFFF)
     val TouOff = Color(0x142EE6A6)
     val TouMid = Color(0x33C9A227)
     val TouPeak = Color(0x4DE07070)

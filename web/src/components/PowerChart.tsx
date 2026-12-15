@@ -26,7 +26,7 @@ import { detroitParts } from "@/lib/time";
 const LIVE = "#2EE6A6";
 const FORECAST = "#F5C542";
 const NOW = "rgba(255, 255, 255, 0.60)";
-const GRID = "rgba(74, 98, 136, 0.45)";
+const GRID = "rgba(255, 255, 255, 0.15)";
 const INK = "#E8EEF7";
 const PRECIP = "rgba(77, 208, 200, 0.40)";
 const BUY = { r: 229, g: 127, b: 216 };
