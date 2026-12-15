@@ -586,7 +586,6 @@ private fun drawTempRangeLabel(
         this.textSize = textSize
         isAntiAlias = true
         textAlign = Paint.Align.CENTER
-        widgetShadow()
     }
     val text = if (!compact) range.label else compactTemp(range)
     canvas.widgetText(text, centerX, baselineY, paint(SolColors.Ink.toArgb()))
@@ -954,38 +953,49 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEcobeeLines(
 }
 
 // Widget chart halo, so labels and lines stay legible on any wallpaper.
-// One setShadowLayer is too faint over white, so a blurred black copy (black at 60%,
-// blur 3dp, 1dp down) is drawn underneath, then the normal paint with the spec shadow
-// (radius 3dp, dy 1dp, #99000000) on top.
+// A single soft shadow (the spec's 0 1px 3px, black at 60%) left light labels washed
+// out on a white wallpaper, so each label and line is drawn over stacked blurred black
+// copies: one tight dark outline (blur 1dp, drawn twice) and one soft shadow
+// (blur 3dp, 1dp down). Over a dark wallpaper the black copies barely show.
 private const val WIDGET_SHADOW = 0x99000000.toInt()
+private const val WIDGET_HALO = 0xE6000000.toInt()
 private const val WIDGET_SHADOW_BLUR = 3f * BITMAP_PX_PER_DP
+private const val WIDGET_HALO_BLUR = 1f * BITMAP_PX_PER_DP
 private const val WIDGET_SHADOW_DY = 1f * BITMAP_PX_PER_DP
 
-private fun Paint.widgetShadow() = apply {
-    setShadowLayer(WIDGET_SHADOW_BLUR, 0f, WIDGET_SHADOW_DY, WIDGET_SHADOW)
-}
-
-private fun Paint.widgetHalo() = Paint(this).apply {
+private fun Paint.widgetHalo(color: Int, blur: Float) = Paint(this).apply {
     clearShadowLayer()
-    color = WIDGET_SHADOW
-    maskFilter = BlurMaskFilter(WIDGET_SHADOW_BLUR, BlurMaskFilter.Blur.NORMAL)
+    this.color = color
+    maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
 }
 
 private fun AndroidCanvas.widgetText(text: String, x: Float, y: Float, paint: Paint) {
-    drawText(text, x, y + WIDGET_SHADOW_DY, paint.widgetHalo())
+    val soft = paint.widgetHalo(WIDGET_SHADOW, WIDGET_SHADOW_BLUR)
+    val tight = paint.widgetHalo(WIDGET_HALO, WIDGET_HALO_BLUR)
+    drawText(text, x, y + WIDGET_SHADOW_DY, soft)
+    drawText(text, x, y, tight)
+    drawText(text, x, y, tight)
     drawText(text, x, y, paint)
 }
 
 private fun AndroidCanvas.widgetLine(x1: Float, y1: Float, x2: Float, y2: Float, paint: Paint) {
-    drawLine(x1, y1 + WIDGET_SHADOW_DY, x2, y2 + WIDGET_SHADOW_DY, paint.widgetHalo())
+    val soft = paint.widgetHalo(WIDGET_SHADOW, WIDGET_SHADOW_BLUR)
+    val tight = paint.widgetHalo(WIDGET_HALO, WIDGET_HALO_BLUR)
+    drawLine(x1, y1 + WIDGET_SHADOW_DY, x2, y2 + WIDGET_SHADOW_DY, soft)
+    drawLine(x1, y1, x2, y2, tight)
+    drawLine(x1, y1, x2, y2, tight)
     drawLine(x1, y1, x2, y2, paint)
 }
 
 private fun AndroidCanvas.widgetPath(path: Path, paint: Paint) {
+    val soft = paint.widgetHalo(WIDGET_SHADOW, WIDGET_SHADOW_BLUR)
+    val tight = paint.widgetHalo(WIDGET_HALO, WIDGET_HALO_BLUR)
     save()
     translate(0f, WIDGET_SHADOW_DY)
-    drawPath(path, paint.widgetHalo())
+    drawPath(path, soft)
     restore()
+    drawPath(path, tight)
+    drawPath(path, tight)
     drawPath(path, paint)
 }
 
@@ -1095,7 +1105,6 @@ object ChartBitmapRenderer {
             color = 0x40FFFFFF
             strokeWidth = 1.5f
             isAntiAlias = true
-            widgetShadow()
         }
         if (!showTempLabels) {
             for (step in 0..2) {
@@ -1108,7 +1117,6 @@ object ChartBitmapRenderer {
             color = 0xFFE8EEF7.toInt()
             textSize = 26f
             isAntiAlias = true
-            widgetShadow()
         }
         if (showTempLabels) {
             for (tick in tempGrid.ticks) {
@@ -1175,14 +1183,12 @@ object ChartBitmapRenderer {
             textSize = labelPlan.textSize
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
-            widgetShadow()
         }
         val kwhPaint = Paint().apply {
             color = 0xFFF5C542.toInt()
             textSize = labelPlan.textSize
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
-            widgetShadow()
         }
         for (index in labelPlan.visible) {
             val shown = columnDays[index]
@@ -1236,7 +1242,6 @@ object ChartBitmapRenderer {
             color = 0x99FFFFFF.toInt()
             strokeWidth = 3f
             isAntiAlias = true
-            widgetShadow()
         }
         val nowX = xOf(now).coerceIn(left, right)
         canvas.widgetLine(nowX, top, nowX, bottom, nowPaint)
@@ -1264,7 +1269,6 @@ object ChartBitmapRenderer {
             color = 0xFFB39DDB.toInt()
             strokeCap = Paint.Cap.BUTT
             strokeJoin = Paint.Join.MITER
-            widgetShadow()
         }
         for (run in houseStepRuns(plotted, bucket)) {
             if (run.size < 2) continue
@@ -1352,7 +1356,6 @@ object ChartBitmapRenderer {
             this.alpha = (255f * alpha).toInt().coerceIn(0, 255)
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            widgetShadow()
             if (dotted) {
                 pathEffect = DashPathEffect(floatArrayOf(3.5f, 7f), 0f)
             }
@@ -1426,7 +1429,6 @@ object ChartBitmapRenderer {
             isAntiAlias = true
             strokeCap = Paint.Cap.ROUND
             style = Paint.Style.STROKE
-            widgetShadow()
         }
         val nightDash = DashPathEffect(
             floatArrayOf(NIGHT_DASH_ON_DP * BITMAP_PX_PER_DP, NIGHT_DASH_OFF_DP * BITMAP_PX_PER_DP),
@@ -1530,7 +1532,6 @@ object ChartBitmapRenderer {
             strokeWidth = 1f * BITMAP_PX_PER_DP
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            widgetShadow()
         }
         val setpoint = Paint().apply {
             style = Paint.Style.STROKE
@@ -1538,7 +1539,6 @@ object ChartBitmapRenderer {
             color = SolColors.Setpoint.toArgb()
             strokeWidth = 1f * BITMAP_PX_PER_DP
             strokeCap = Paint.Cap.BUTT
-            widgetShadow()
         }
         for (run in runs) {
             for (segment in ecobeeFillSegments(run)) {
