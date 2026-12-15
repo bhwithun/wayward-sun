@@ -356,9 +356,15 @@ fun HomeScreen(
         showHouse = showHouseChip,
         showExpandHint = showExpandHint && !covering
     )
+    val weatherFailed = state.weather?.let { it.errorMessage != null && it.points.isEmpty() } == true
     HomeScaffold(
         covering = covering,
         legendOpen = legendOpen,
+        notice = if (weatherFailed && !covering) {
+            { WeatherUnavailableNotice(onRetry = { viewModel.refresh(force = true) }) }
+        } else {
+            null
+        },
         onOpenDrawer = { openDrawer() },
         onDismissLegend = { legendOpen = false }
     ) {
@@ -480,6 +486,8 @@ internal fun HomeScaffold(
     legendOpen: Boolean,
     onOpenDrawer: () -> Unit,
     onDismissLegend: () -> Unit,
+    /** Optional banner shown above the pane, under the top bar. */
+    notice: (@Composable () -> Unit)? = null,
     pane: @Composable BoxScope.() -> Unit,
 ) {
     Scaffold(
@@ -526,6 +534,7 @@ internal fun HomeScaffold(
                     .fillMaxSize()
                     .padding(horizontal = if (covering) 0.dp else 16.dp)
             ) {
+                notice?.invoke()
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1874,12 +1883,12 @@ private fun WeatherMetaCard(
         legend()
         val place = weather?.place
         if (place == null) {
+            // Weather is always for home (48154), so a missing place only happens before the first load.
             Text(
-                text = "Set a city or ZIP in Settings for local weather.",
+                text = "Loading home weather (Livonia, MI 48154).",
                 color = SolColors.Muted,
                 style = type.body
             )
-            TextButton(onClick = onOpenSettings) { Text("Open Settings") }
         } else {
             Text(place.label, color = SolColors.Ink, style = type.body)
             weather.errorMessage?.let { message ->
@@ -2044,3 +2053,37 @@ private fun RateCell(
 }
 
 
+
+/**
+ * Shown when the home weather (Livonia, MI 48154) could not be loaded and no
+ * cached weather is available, so the outdoor temperature is missing.
+ * It has no dismiss button and goes away on its own once weather loads.
+ */
+@Composable
+internal fun WeatherUnavailableNotice(onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SolColors.Panel)
+            .border(1.dp, SolColors.Forecast.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+            .testTag("weather-unavailable-notice"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Weather unavailable",
+                color = SolColors.Forecast,
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                "Couldn't load home weather for Livonia, MI 48154, so outdoor temperature is missing.",
+                color = SolColors.Ink,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        TextButton(onClick = onRetry) { Text("Retry", color = SolColors.Forecast) }
+    }
+}

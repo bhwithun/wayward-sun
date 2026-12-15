@@ -33,6 +33,7 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.text.Text
+import androidx.glance.text.FontWeight
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.brian.solwidget.MainActivity
@@ -59,7 +60,8 @@ class ForecastWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = ForecastRepository.get(context).loadSnapshot()
-        val weather = WeatherRepository.get(context).loadSnapshot()
+        // refresh() fetches home weather when the cache is stale and reports a failed fetch.
+        val weather = WeatherRepository.get(context).refresh(force = false)
         val layers = AppStorage(context).chartLayersOnce()
         val widgetHouse = AppStorage(context).widgetHouseOnce()
         val now = Instant.now()
@@ -89,7 +91,8 @@ class ForecastWidget : GlanceAppWidget() {
                     layers = glanceLayers,
                     ecobee = ecobee,
                     house = past?.house.orEmpty(),
-                    openApp = openApp
+                    openApp = openApp,
+                    weatherUnavailable = weather.points.isEmpty() && weather.errorMessage != null
                 )
             }
         }
@@ -109,11 +112,12 @@ private fun WidgetContent(
     layers: ChartLayers,
     ecobee: List<EcobeeSample>,
     house: List<HouseSample>,
-    openApp: Action
+    openApp: Action,
+    weatherUnavailable: Boolean
 ) {
     val size = LocalSize.current
     val chrome = 28.dp
-    val demoReserve = if (snapshot.isDemo) 22.dp else 0.dp
+    val demoReserve = (if (snapshot.isDemo) 22.dp else 0.dp) + (if (weatherUnavailable) 22.dp else 0.dp)
     val chartHeightDp = (size.height - chrome - demoReserve).coerceAtLeast(72.dp)
     val chartWidth = (size.width.value * 2.75f).toInt().coerceIn(240, 1000)
     val chartHeightPx = (chartHeightDp.value * 2.75f).toInt().coerceIn(140, 640)
@@ -151,6 +155,15 @@ private fun WidgetContent(
             Text(
                 text = "Sample data · waiting for shared cache",
                 style = TextStyle(color = muted, fontSize = 11.sp)
+            )
+        }
+        // Don't silently drop the outdoor line when the home weather fetch failed.
+        if (weatherUnavailable) {
+            Spacer(GlanceModifier.height(4.dp))
+            Text(
+                text = "Weather unavailable · outdoor temp missing",
+                style = TextStyle(color = ColorProvider(Color(0xFFF5C542)), fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1
             )
         }
     }
