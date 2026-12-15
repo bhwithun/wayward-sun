@@ -137,8 +137,6 @@ private fun WidgetContent(
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .cornerRadius(20.dp)
-            .background(ColorProvider(Color(0xFF152036)))
             .clickable(openApp)
             .padding(14.dp)
     ) {

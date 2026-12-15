@@ -585,6 +585,7 @@ private fun drawTempRangeLabel(
         this.textSize = textSize
         isAntiAlias = true
         textAlign = Paint.Align.CENTER
+        widgetShadow()
     }
     val text = if (!compact) range.label else compactTemp(range)
     canvas.drawText(text, centerX, baselineY, paint(SolColors.Ink.toArgb()))
@@ -951,6 +952,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEcobeeLines(
     }
 }
 
+// Widget chart shadow: about "0 1px 3px" black at 60%, in bitmap pixels (2.75 px per dp).
+private const val WIDGET_SHADOW = 0x99000000.toInt()
+
+private fun Paint.widgetShadow() = apply {
+    setShadowLayer(3f * BITMAP_PX_PER_DP, 0f, 1f * BITMAP_PX_PER_DP, WIDGET_SHADOW)
+}
+
 object ChartBitmapRenderer {
     fun render(
         points: List<PowerPoint>,
@@ -1054,9 +1062,10 @@ object ChartBitmapRenderer {
         }
 
         val grid = Paint().apply {
-            color = 0x26FFFFFF
+            color = 0x40FFFFFF
             strokeWidth = 1.5f
             isAntiAlias = true
+            widgetShadow()
         }
         if (!showTempLabels) {
             for (step in 0..2) {
@@ -1069,6 +1078,7 @@ object ChartBitmapRenderer {
             color = 0xFFE8EEF7.toInt()
             textSize = 26f
             isAntiAlias = true
+            widgetShadow()
         }
         if (showTempLabels) {
             for (tick in tempGrid.ticks) {
@@ -1135,12 +1145,14 @@ object ChartBitmapRenderer {
             textSize = labelPlan.textSize
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
+            widgetShadow()
         }
         val kwhPaint = Paint().apply {
             color = 0xFFF5C542.toInt()
             textSize = labelPlan.textSize
             isAntiAlias = true
             textAlign = Paint.Align.CENTER
+            widgetShadow()
         }
         for (index in labelPlan.visible) {
             val shown = columnDays[index]
@@ -1194,6 +1206,7 @@ object ChartBitmapRenderer {
             color = 0x99FFFFFF.toInt()
             strokeWidth = 3f
             isAntiAlias = true
+            widgetShadow()
         }
         val nowX = xOf(now).coerceIn(left, right)
         canvas.drawLine(nowX, top, nowX, bottom, nowPaint)
@@ -1221,6 +1234,7 @@ object ChartBitmapRenderer {
             color = 0xFFB39DDB.toInt()
             strokeCap = Paint.Cap.BUTT
             strokeJoin = Paint.Join.MITER
+            widgetShadow()
         }
         for (run in houseStepRuns(plotted, bucket)) {
             if (run.size < 2) continue
@@ -1308,6 +1322,7 @@ object ChartBitmapRenderer {
             this.alpha = (255f * alpha).toInt().coerceIn(0, 255)
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
+            widgetShadow()
             if (dotted) {
                 pathEffect = DashPathEffect(floatArrayOf(3.5f, 7f), 0f)
             }
@@ -1381,6 +1396,7 @@ object ChartBitmapRenderer {
             isAntiAlias = true
             strokeCap = Paint.Cap.ROUND
             style = Paint.Style.STROKE
+            widgetShadow()
         }
         val nightDash = DashPathEffect(
             floatArrayOf(NIGHT_DASH_ON_DP * BITMAP_PX_PER_DP, NIGHT_DASH_OFF_DP * BITMAP_PX_PER_DP),
@@ -1484,6 +1500,7 @@ object ChartBitmapRenderer {
             strokeWidth = 1f * BITMAP_PX_PER_DP
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
+            widgetShadow()
         }
         val setpoint = Paint().apply {
             style = Paint.Style.STROKE
@@ -1491,6 +1508,7 @@ object ChartBitmapRenderer {
             color = SolColors.Setpoint.toArgb()
             strokeWidth = 1f * BITMAP_PX_PER_DP
             strokeCap = Paint.Cap.BUTT
+            widgetShadow()
         }
         for (run in runs) {
             for (segment in ecobeeFillSegments(run)) {
