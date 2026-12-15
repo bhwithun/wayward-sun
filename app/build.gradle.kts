@@ -91,8 +91,8 @@ android {
         applicationId = "com.brian.solwidget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "2.10.4"
+        versionCode = 27
+        versionName = "2.10.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
