@@ -8,6 +8,8 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -1109,7 +1111,7 @@ object ChartBitmapRenderer {
         if (!showTempLabels) {
             for (step in 0..2) {
                 val y = yOf(solarMax * step / 2.0)
-                canvas.widgetLine(left, y, right, y, grid)
+                canvas.drawLine(left, y, right, y, grid)
             }
         }
 
@@ -1118,16 +1120,25 @@ object ChartBitmapRenderer {
             textSize = 26f
             isAntiAlias = true
         }
+        // °F axis labels: near-white, medium weight, same halo as the day labels.
+        val tempLabelPaint = Paint(unitPaint).apply {
+            color = 0xFFF3EFE6.toInt()
+            typeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                Typeface.create(Typeface.DEFAULT, 500, false)
+            } else {
+                Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+        }
         if (showTempLabels) {
             for (tick in tempGrid.ticks) {
                 val y = yOfTemp(tick)
-                canvas.widgetLine(left, y, right, y, grid)
+                canvas.drawLine(left, y, right, y, grid)
                 val labelY = when {
                     abs(tick - tempMax) < 0.01 -> top + 16f
                     abs(tick - tempMin) < 0.01 -> bottom
                     else -> y + 8f
                 }
-                canvas.widgetText(formatTempBound(tick), 2f, labelY, unitPaint)
+                canvas.widgetText(formatTempBound(tick), 2f, labelY, tempLabelPaint)
             }
         }
         when (units) {
@@ -1164,7 +1175,7 @@ object ChartBitmapRenderer {
         while (!cursor.isAfter(lastDay)) {
             val midnightX = xOf(cursor.atStartOfDay(zone).toInstant())
             if (midnightX in left..right) {
-                canvas.widgetLine(midnightX, top, midnightX, bottom, grid)
+                canvas.drawLine(midnightX, top, midnightX, bottom, grid)
             }
             val labelX = xOf(cursor.atTime(12, 0).atZone(zone).toInstant())
             if (labelX in left..right) {
