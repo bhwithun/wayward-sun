@@ -1054,7 +1054,7 @@ object ChartBitmapRenderer {
         }
 
         val grid = Paint().apply {
-            color = 0x334A6288
+            color = 0x26FFFFFF
             strokeWidth = 1.5f
             isAntiAlias = true
         }
