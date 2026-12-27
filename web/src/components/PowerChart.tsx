@@ -3,7 +3,9 @@
 import { useEffect, useRef } from "react";
 import { rateSteps, type RateSample, type RateVertex } from "@/lib/dte";
 import {
-  ecobeeFillSegments,
+  ecobeeFillPieces,
+  ecobeeLinePieces,
+  type EcobeeBand,
   hvacRuns,
   type HvacRun,
   prepareEcobee,
@@ -35,6 +37,7 @@ const TEMP = "#E6E1F0";
 const SETPOINT = "#FFF176";
 const TOO_WARM = "#4DA3FF";
 const TOO_COOL = "#FF9800";
+const HOUSE_TEMP_ON_TARGET = "#B8C2D1";
 const HEAT_PUMP = "#00897B";
 const AUX_HEAT = "#EF5350";
 const COOL_RUN = "#90CAF9";
@@ -546,6 +549,13 @@ function trace(
   ctx.stroke();
 }
 
+/** House-temp line color: amber below the setpoint, blue above it, neutral while on target. */
+function houseTempColor(band: EcobeeBand): string {
+  if (band === "cooling") return TOO_WARM;
+  if (band === "heating") return TOO_COOL;
+  return HOUSE_TEMP_ON_TARGET;
+}
+
 function drawEcobee(
   ctx: CanvasRenderingContext2D,
   samples: EcobeeSample[],
@@ -561,20 +571,20 @@ function drawEcobee(
   const runs = prepareEcobee(samples, from, to, Math.max(1, Math.round(plotW)), undefined, now);
   for (const run of runs) {
     if (phase === "fill") {
-      for (const segment of ecobeeFillSegments(run)) {
+      for (const piece of ecobeeFillPieces(run)) {
         ctx.beginPath();
-        segment.forEach((mark, index) => {
-          const x = xOf(mark.t);
-          const y = yOf(mark.indoorF);
+        piece.points.forEach((vertex, index) => {
+          const x = xOf(vertex.t);
+          const y = yOf(vertex.indoorF);
           if (index === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         });
-        for (let index = segment.length - 1; index >= 0; index -= 1) {
-          const mark = segment[index];
-          ctx.lineTo(xOf(mark.t), yOf(mark.setF ?? mark.indoorF));
+        for (let index = piece.points.length - 1; index >= 0; index -= 1) {
+          const vertex = piece.points[index];
+          ctx.lineTo(xOf(vertex.t), yOf(vertex.setF ?? vertex.indoorF));
         }
         ctx.closePath();
-        ctx.fillStyle = segment[0].band === "cooling" ? "rgba(77, 163, 255, 0.40)" : "rgba(255, 152, 0, 0.50)";
+        ctx.fillStyle = piece.fill === "cooling" ? "rgba(77, 163, 255, 0.40)" : "rgba(255, 152, 0, 0.50)";
         ctx.fill();
       }
       continue;
@@ -583,13 +593,21 @@ function drawEcobee(
     ctx.setLineDash([]);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    ctx.lineWidth = 1;
-    for (const segment of ecobeeFillSegments(run)) {
+    // 1.5 CSS px house-temp line, drawn before the setpoint hairline so on-target stretches stay clean.
+    ctx.lineWidth = 1.5;
+    for (const piece of ecobeeLinePieces(run)) {
+      ctx.strokeStyle = houseTempColor(piece.band);
       ctx.beginPath();
-      ctx.strokeStyle = segment[0].band === "cooling" ? TOO_WARM : TOO_COOL;
-      segment.forEach((mark, index) => {
-        const x = xOf(mark.t);
-        const y = yOf(mark.indoorF);
+      if (piece.points.length === 1) {
+        const only = piece.points[0];
+        ctx.arc(xOf(only.t), yOf(only.indoorF), 0.75, 0, Math.PI * 2);
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+        continue;
+      }
+      piece.points.forEach((vertex, index) => {
+        const x = xOf(vertex.t);
+        const y = yOf(vertex.indoorF);
         if (index === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });

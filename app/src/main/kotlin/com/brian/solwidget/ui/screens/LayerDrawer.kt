@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import androidx.compose.ui.unit.sp
@@ -229,6 +230,18 @@ private fun LegendChip(item: LegendItem, fontSize: androidx.compose.ui.unit.Text
                 LegendMark.HAIRLINE -> Modifier
                     .size(width = 12.dp, height = 2.dp)
                     .background(item.color)
+                // Hollow house-temp line: amber half (below) then blue half (above), no fill.
+                LegendMark.HOUSE_TEMP -> Modifier
+                    .size(width = 14.dp, height = 3.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            0f to SolColors.HeatGap,
+                            0.5f to SolColors.HeatGap,
+                            0.5f to SolColors.CoolGap,
+                            1f to SolColors.CoolGap
+                        )
+                    )
                 LegendMark.SQUARE -> Modifier
                     .size(8.dp)
                     .clip(RoundedCornerShape(1.dp))
@@ -462,7 +475,7 @@ fun LayerDrawerContent(
     }
 }
 
-internal enum class LegendMark { DOT, SQUARE, HAIRLINE }
+internal enum class LegendMark { DOT, SQUARE, HAIRLINE, HOUSE_TEMP }
 
 internal data class LegendItem(
     val name: String,
@@ -489,8 +502,9 @@ internal fun legendGroups(
     if (layers.ecobee) {
         val home = buildList {
             add(LegendItem("Setpoint", SolColors.Setpoint, LegendMark.HAIRLINE))
-            if (showTooWarm) add(LegendItem("Too warm", SolColors.CoolGap.copy(alpha = 0.40f), LegendMark.SQUARE))
-            if (showTooCool) add(LegendItem("Too cool", SolColors.HeatGap.copy(alpha = 0.50f), LegendMark.SQUARE))
+            add(LegendItem("Heating", SolColors.HeatGap.copy(alpha = 0.50f), LegendMark.SQUARE))
+            add(LegendItem("Cooling", SolColors.CoolGap.copy(alpha = 0.40f), LegendMark.SQUARE))
+            add(LegendItem("House temp", SolColors.HeatGap, LegendMark.HOUSE_TEMP))
         }
         add(home)
     }
