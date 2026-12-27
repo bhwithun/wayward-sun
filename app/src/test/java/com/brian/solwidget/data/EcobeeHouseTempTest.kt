@@ -34,7 +34,7 @@ class EcobeeHouseTempTest {
     private fun List<EcobeeSample>.marks() = map { it.classify() }
 
     @Test
-    fun heatModeAboveSetpointIsBlueAndHollow() {
+    fun heatModeAboveSetpointIsCoolingBandAndHollow() {
         val mark = at(0, 73.5, "heat", heatPump = 0, aux = 0, cool = 0).classify()
         assertEquals(EcobeeBand.COOLING, mark.band)
         assertEquals(68.0, mark.setF!!, 0.0)
@@ -45,7 +45,7 @@ class EcobeeHouseTempTest {
     }
 
     @Test
-    fun coolModeBelowSetpointIsAmberAndHollow() {
+    fun coolModeBelowSetpointIsHeatingBandAndHollow() {
         val mark = at(0, 72.0, "cool", cool = 0).classify()
         assertEquals(EcobeeBand.HEATING, mark.band)
         assertEquals(76.0, mark.setF!!, 0.0)
@@ -56,7 +56,7 @@ class EcobeeHouseTempTest {
     }
 
     @Test
-    fun activeHeatingBelowSetpointIsAmberLineAndFill() {
+    fun activeHeatingBelowSetpointIsHeatingBandAndAmberFill() {
         for (mark in listOf(at(0, 66.5, "heat", heatPump = 120).classify(), at(0, 66.5, "heat", aux = 300).classify())) {
             assertEquals(EcobeeBand.HEATING, mark.band)
             assertEquals(EcobeeFill.HEATING, mark.fill)
@@ -69,7 +69,7 @@ class EcobeeHouseTempTest {
     }
 
     @Test
-    fun activeCoolingAboveSetpointIsBlueLineAndFill() {
+    fun activeCoolingAboveSetpointIsCoolingBandAndBlueFill() {
         val mark = at(0, 78.0, "cool", cool = 240).classify()
         assertEquals(EcobeeBand.COOLING, mark.band)
         assertEquals(EcobeeFill.COOLING, mark.fill)
@@ -100,18 +100,18 @@ class EcobeeHouseTempTest {
         ).marks()
         val lines = ecobeeLinePieces(run)
         assertEquals(listOf(EcobeeBand.HEATING, EcobeeBand.COOLING), lines.map { it.band })
-        val amberEnd = lines[0].points.last()
-        val blueStart = lines[1].points.first()
-        assertEquals(amberEnd, blueStart)
-        assertEquals(68.0, amberEnd.indoorF, 1e-9)
-        assertEquals(68.0, amberEnd.setF!!, 1e-9)
+        val belowEnd = lines[0].points.last()
+        val aboveStart = lines[1].points.first()
+        assertEquals(belowEnd, aboveStart)
+        assertEquals(68.0, belowEnd.indoorF, 1e-9)
+        assertEquals(68.0, belowEnd.setF!!, 1e-9)
         // 67 -> 70 crosses 68 one third of the way from sample 1 to sample 2.
         val expected = t0.plusSeconds(300).toEpochMilli() + 100_000.0
-        assertEquals(expected, amberEnd.at.toEpochMilli().toDouble(), 1.0)
+        assertEquals(expected, belowEnd.at.toEpochMilli().toDouble(), 1.0)
         val fills = ecobeeFillPieces(run)
         assertEquals(1, fills.size)
         assertEquals(EcobeeFill.HEATING, fills[0].fill)
-        assertEquals(amberEnd.at, fills[0].points.last().at)
+        assertEquals(belowEnd.at, fills[0].points.last().at)
     }
 
     @Test

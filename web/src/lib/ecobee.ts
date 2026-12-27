@@ -48,9 +48,10 @@ export type HvacSummary = {
 };
 
 /**
- * Where indoor sits relative to the setpoint that applies: "heating" is below it
- * (amber house-temp line), "cooling" is above it (blue), "deadband" is on target,
- * between the auto setpoints, or has no setpoint to compare.
+ * Where indoor sits relative to the setpoint that applies: "heating" is below it,
+ * "cooling" is above it, "deadband" is on target, between the auto setpoints, or
+ * has no setpoint to compare. The house-temp line itself is always white; the band
+ * only decides which fill (if the HVAC is correcting) can appear.
  */
 export type EcobeeBand = "deadband" | "cooling" | "heating";
 
@@ -88,9 +89,9 @@ export function classifyEcobee(sample: EcobeeSample): EcobeeMark {
     heatOn,
     coolOn,
   });
-  // The band describes the indoor line only. In heat mode indoor above the heat
-  // setpoint (a fireplace, say) is "cooling" so the line turns blue, and in cool
-  // mode indoor below the cool setpoint is "heating" so it turns amber. The fill
+  // The band says which side of the setpoint indoor is on. In heat mode indoor
+  // above the heat setpoint (a fireplace, say) is "cooling", and in cool mode
+  // indoor below the cool setpoint is "heating". The fill
   // depends on the HVAC runtime; see ecobeeFill.
   if (setting === "heat") {
     if (heat == null) return mark(heat, "deadband");
@@ -129,7 +130,7 @@ export type EcobeeVertex = {
   fill: EcobeeFill;
 };
 
-/** A stretch of the house-temp line in one color. "deadband" is the neutral on-target line. */
+/** A stretch of the house-temp line on one side of the setpoint. "deadband" is on target. */
 export type EcobeeLinePiece = { band: EcobeeBand; points: EcobeeVertex[] };
 
 /** A filled area between the house-temp line and the setpoint. */
@@ -176,7 +177,8 @@ function edgeBand(a: EcobeeVertex, b: EcobeeVertex): EcobeeBand {
 }
 
 /**
- * The house-temp line for one run, split by color. Every indoor sample is drawn,
+ * The house-temp line for one run, split by side of the setpoint. The drawn line is
+ * white throughout. Every indoor sample is drawn,
  * including single-sample deviations and on-target stretches. Pieces of different
  * colors share the crossing vertex so the line stays continuous.
  */
