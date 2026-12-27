@@ -21,7 +21,7 @@ function at(index: number, indoorF: number, setting: string | null, runtime: Run
 const marks = (samples: EcobeeSample[]) => samples.map(classifyEcobee);
 
 describe("house temp line and HVAC fill", () => {
-  it("heat mode with indoor above the setpoint (fireplace) is a blue line, hollow", () => {
+  it("heat mode with indoor above the setpoint (fireplace) is the cooling band, hollow", () => {
     const mark = classifyEcobee(at(0, 73.5, "heat", { heatPumpSec: 0, auxHeatSec: 0, coolSec: 0 }));
     expect(mark.band).toBe("cooling");
     expect(mark.setF).toBe(68);
@@ -31,7 +31,7 @@ describe("house temp line and HVAC fill", () => {
     expect(ecobeeFillPieces(run)).toEqual([]);
   });
 
-  it("cool mode with indoor below the setpoint is an amber line, hollow", () => {
+  it("cool mode with indoor below the setpoint is the heating band, hollow", () => {
     const mark = classifyEcobee(at(0, 72, "cool", { coolSec: 0 }, 68, 76));
     expect(mark.band).toBe("heating");
     expect(mark.setF).toBe(76);
@@ -41,7 +41,7 @@ describe("house temp line and HVAC fill", () => {
     expect(ecobeeFillPieces(run)).toEqual([]);
   });
 
-  it("active heating below the setpoint is an amber line with amber fill", () => {
+  it("active heating below the setpoint is the heating band with amber fill", () => {
     for (const runtime of [{ heatPumpSec: 120 }, { auxHeatSec: 300 }]) {
       const mark = classifyEcobee(at(0, 66.5, "heat", runtime));
       expect(mark.band).toBe("heating");
@@ -54,7 +54,7 @@ describe("house temp line and HVAC fill", () => {
     expect(fills[0].points).toHaveLength(3);
   });
 
-  it("active cooling above the setpoint is a blue line with blue fill", () => {
+  it("active cooling above the setpoint is the cooling band with blue fill", () => {
     const mark = classifyEcobee(at(0, 78, "cool", { coolSec: 240 }));
     expect(mark.band).toBe("cooling");
     expect(ecobeeFill(mark)).toBe("cooling");
@@ -89,18 +89,18 @@ describe("house temp line and HVAC fill", () => {
     ]);
     const lines = ecobeeLinePieces(run);
     expect(lines.map((piece) => piece.band)).toEqual(["heating", "cooling"]);
-    const amberEnd = lines[0].points[lines[0].points.length - 1];
-    const blueStart = lines[1].points[0];
-    expect(amberEnd).toBe(blueStart);
-    expect(amberEnd.indoorF).toBeCloseTo(68, 9);
-    expect(amberEnd.setF).toBeCloseTo(68, 9);
+    const belowEnd = lines[0].points[lines[0].points.length - 1];
+    const aboveStart = lines[1].points[0];
+    expect(belowEnd).toBe(aboveStart);
+    expect(belowEnd.indoorF).toBeCloseTo(68, 9);
+    expect(belowEnd.setF).toBeCloseTo(68, 9);
     // 67 -> 70 crosses 68 one third of the way from sample 1 to sample 2.
-    expect(amberEnd.t).toBeCloseTo(t0 + STEP + STEP / 3, 6);
+    expect(belowEnd.t).toBeCloseTo(t0 + STEP + STEP / 3, 6);
     const fills = ecobeeFillPieces(run);
     expect(fills).toHaveLength(1);
     expect(fills[0].fill).toBe("heating");
     const fillEnd = fills[0].points[fills[0].points.length - 1];
-    expect(fillEnd.t).toBeCloseTo(amberEnd.t, 6);
+    expect(fillEnd.t).toBeCloseTo(belowEnd.t, 6);
     expect(fillEnd.indoorF).toBeCloseTo(68, 9);
   });
 
@@ -117,7 +117,7 @@ describe("house temp line and HVAC fill", () => {
     expect(fills).toHaveLength(1);
     expect(fills[0].fill).toBe("heating");
     expect(fills[0].points.map((point) => point.t)).toEqual([t0 + 2 * STEP, t0 + 3 * STEP]);
-    // The whole stretch is still drawn as one amber line.
+    // The whole stretch is still drawn as one continuous line.
     expect(ecobeeLinePieces(run).map((piece) => piece.band)).toEqual(["heating"]);
   });
 
@@ -134,7 +134,7 @@ describe("house temp line and HVAC fill", () => {
     ]);
   });
 
-  it("auto mode: below heat is amber, above cool is blue, between is neutral", () => {
+  it("auto mode: below heat is the heating band, above cool is the cooling band, between is on target", () => {
     expect(classifyEcobee(at(0, 66, "auto")).band).toBe("heating");
     expect(classifyEcobee(at(0, 78, "auto")).band).toBe("cooling");
     expect(classifyEcobee(at(0, 72, "auto")).band).toBe("deadband");

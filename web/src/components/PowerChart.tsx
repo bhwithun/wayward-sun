@@ -4,8 +4,7 @@ import { useEffect, useRef } from "react";
 import { rateSteps, type RateSample, type RateVertex } from "@/lib/dte";
 import {
   ecobeeFillPieces,
-  ecobeeLinePieces,
-  type EcobeeBand,
+  ecobeeVertices,
   hvacRuns,
   type HvacRun,
   prepareEcobee,
@@ -35,13 +34,12 @@ const BUY = { r: 229, g: 127, b: 216 };
 const SELL = { r: 123, g: 216, b: 143 };
 const TEMP = "#E6E1F0";
 const SETPOINT = "#FFF176";
-const TOO_WARM = "#4DA3FF";
-const TOO_COOL = "#FF9800";
-const HOUSE_TEMP_ON_TARGET = "#B8C2D1";
 const HEAT_PUMP = "#00897B";
 const AUX_HEAT = "#EF5350";
 const COOL_RUN = "#90CAF9";
 const HOUSE = "#B39DDB";
+/** The house-temp line is always white; only the fill between it and the setpoint is colored. */
+const HOUSE_TEMP_LINE = "#FFFFFF";
 
 const SOLAR_MAX = 8;
 const PRECIP_MAX = 100;
@@ -549,13 +547,6 @@ function trace(
   ctx.stroke();
 }
 
-/** House-temp line color: amber below the setpoint, blue above it, neutral while on target. */
-function houseTempColor(band: EcobeeBand): string {
-  if (band === "cooling") return TOO_WARM;
-  if (band === "heating") return TOO_COOL;
-  return HOUSE_TEMP_ON_TARGET;
-}
-
 function drawEcobee(
   ctx: CanvasRenderingContext2D,
   samples: EcobeeSample[],
@@ -595,17 +586,17 @@ function drawEcobee(
     ctx.lineCap = "round";
     // 1.5 CSS px house-temp line, drawn before the setpoint hairline so on-target stretches stay clean.
     ctx.lineWidth = 1.5;
-    for (const piece of ecobeeLinePieces(run)) {
-      ctx.strokeStyle = houseTempColor(piece.band);
-      ctx.beginPath();
-      if (piece.points.length === 1) {
-        const only = piece.points[0];
-        ctx.arc(xOf(only.t), yOf(only.indoorF), 0.75, 0, Math.PI * 2);
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.fill();
-        continue;
-      }
-      piece.points.forEach((vertex, index) => {
+    // One white stroke per gap-free run, whatever side of the setpoint indoor is on.
+    const points = ecobeeVertices(run);
+    ctx.strokeStyle = HOUSE_TEMP_LINE;
+    ctx.beginPath();
+    if (points.length === 1) {
+      const only = points[0];
+      ctx.arc(xOf(only.t), yOf(only.indoorF), 0.75, 0, Math.PI * 2);
+      ctx.fillStyle = HOUSE_TEMP_LINE;
+      ctx.fill();
+    } else {
+      points.forEach((vertex, index) => {
         const x = xOf(vertex.t);
         const y = yOf(vertex.indoorF);
         if (index === 0) ctx.moveTo(x, y);

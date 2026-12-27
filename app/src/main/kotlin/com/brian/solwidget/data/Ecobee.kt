@@ -10,7 +10,8 @@ import kotlin.math.roundToLong
 
 /**
  * Where an indoor sample sits relative to the setpoint that applies at that moment.
- * HEATING: below the setpoint (amber house-temp line). COOLING: above it (blue).
+ * HEATING: below the setpoint. COOLING: above it. The house-temp line itself is
+ * always white; the band only decides which fill can appear while the HVAC corrects.
  * DEADBAND: on the setpoint, between the auto setpoints, or no setpoint to compare.
  */
 enum class EcobeeBand { DEADBAND, COOLING, HEATING }
@@ -72,9 +73,9 @@ val ECOBEE_GAP: Duration = Duration.ofMinutes(15)
  * one that decided the band, or the closer one in the deadband. A tie uses the
  * cool setpoint. "Off" arrives as null.
  *
- * The band describes the indoor line only. In heat mode indoor above the heat
- * setpoint (a fireplace, say) is COOLING so the line turns blue, and in cool mode
- * indoor below the cool setpoint is HEATING so it turns amber. Whether the gap is
+ * The band says which side of the setpoint indoor is on. In heat mode indoor above
+ * the heat setpoint (a fireplace, say) is COOLING, and in cool mode indoor below
+ * the cool setpoint is HEATING. Whether the gap is
  * filled depends on the HVAC runtime; see [EcobeeMark.fill].
  */
 fun EcobeeSample.classify(): EcobeeMark {
@@ -142,7 +143,7 @@ data class EcobeeVertex(
         get() = band == EcobeeBand.DEADBAND && setF != null && abs(indoorF - setF) < 1e-9
 }
 
-/** A stretch of the house-temp line in one color. [band] DEADBAND is the neutral on-target line. */
+/** A stretch of the house-temp line on one side of the setpoint. [band] DEADBAND is on target. */
 data class EcobeeLinePiece(val band: EcobeeBand, val points: List<EcobeeVertex>)
 
 /** A filled area between the house-temp line and the setpoint. */
@@ -152,7 +153,7 @@ private fun EcobeeMark.vertex() = EcobeeVertex(at, indoorF, setF, band, fill)
 
 /**
  * Marks of one gap-free run, with a vertex inserted wherever the indoor line
- * crosses its setpoint, so colors and fills split exactly at the crossing.
+ * crosses its setpoint, so fills split exactly at the crossing.
  * The crossing is where the straight indoor segment meets the straight setpoint segment.
  */
 fun ecobeeVertices(run: List<EcobeeMark>): List<EcobeeVertex> {
@@ -188,9 +189,10 @@ private fun edgeBand(a: EcobeeVertex, b: EcobeeVertex): EcobeeBand = when {
 }
 
 /**
- * The house-temp line for one run, split by color. Every indoor sample is drawn,
+ * The house-temp line for one run, split by side of the setpoint. The drawn line is
+ * white throughout. Every indoor sample is drawn,
  * including single-sample deviations and on-target stretches. Pieces of different
- * colors share the crossing vertex so the line stays continuous.
+ * sides share the crossing vertex so the line stays continuous.
  */
 fun ecobeeLinePieces(run: List<EcobeeMark>): List<EcobeeLinePiece> {
     val vertices = ecobeeVertices(run)
