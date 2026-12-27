@@ -47,13 +47,25 @@ export type HvacSummary = {
   gasCostDollars: number;
 };
 
+/**
+ * Where indoor sits relative to the setpoint that applies: "heating" is below it
+ * (amber house-temp line), "cooling" is above it (blue), "deadband" is on target,
+ * between the auto setpoints, or has no setpoint to compare.
+ */
 export type EcobeeBand = "deadband" | "cooling" | "heating";
+
+/** Fill drawn between the house-temp line and the setpoint while the HVAC corrects a deviation. */
+export type EcobeeFill = "none" | "heating" | "cooling";
 
 export type EcobeeMark = {
   t: number;
   indoorF: number;
   setF: number | null;
   band: EcobeeBand;
+  /** Heat pump or aux heat ran in this sample. Fan-only and missing runtime are false. */
+  heatOn: boolean;
+  /** Cooling ran in this sample. */
+  coolOn: boolean;
 };
 
 /** A hole longer than this breaks the line and the fill. */
@@ -66,21 +78,164 @@ export function classifyEcobee(sample: EcobeeSample): EcobeeMark {
   const cool = finite(sample.coolF);
   const heat = finite(sample.heatF);
   const setting = parseSystemSetting(sample.systemSetting);
+  const heatOn = (sample.heatPumpSec ?? 0) > 0 || (sample.auxHeatSec ?? 0) > 0;
+  const coolOn = (sample.coolSec ?? 0) > 0;
+  const mark = (setF: number | null, band: EcobeeBand): EcobeeMark => ({
+    t: sample.t,
+    indoorF: sample.indoorF,
+    setF,
+    band,
+    heatOn,
+    coolOn,
+  });
+  // The band describes the indoor line only. In heat mode indoor above the heat
+  // setpoint (a fireplace, say) is "cooling" so the line turns blue, and in cool
+  // mode indoor below the cool setpoint is "heating" so it turns amber. The fill
+  // depends on the HVAC runtime; see ecobeeFill.
   if (setting === "heat") {
-    const band: EcobeeBand = heat != null && sample.indoorF < heat ? "heating" : "deadband";
-    return { t: sample.t, indoorF: sample.indoorF, setF: heat, band };
+    if (heat == null) return mark(heat, "deadband");
+    if (sample.indoorF < heat) return mark(heat, "heating");
+    if (sample.indoorF > heat) return mark(heat, "cooling");
+    return mark(heat, "deadband");
   }
   if (setting === "cool") {
-    const band: EcobeeBand = cool != null && sample.indoorF > cool ? "cooling" : "deadband";
-    return { t: sample.t, indoorF: sample.indoorF, setF: cool, band };
+    if (cool == null) return mark(cool, "deadband");
+    if (sample.indoorF > cool) return mark(cool, "cooling");
+    if (sample.indoorF < cool) return mark(cool, "heating");
+    return mark(cool, "deadband");
   }
-  if (cool != null && sample.indoorF > cool) {
-    return { t: sample.t, indoorF: sample.indoorF, setF: cool, band: "cooling" };
+  if (cool != null && sample.indoorF > cool) return mark(cool, "cooling");
+  if (heat != null && sample.indoorF < heat) return mark(heat, "heating");
+  return mark(closerSetpoint(sample.indoorF, cool, heat), "deadband");
+}
+
+/**
+ * Active heating fills amber, active cooling fills blue. A deviation the HVAC is
+ * not correcting (off, fan-only, running on the other side, or unknown runtime)
+ * stays hollow.
+ */
+export function ecobeeFill(mark: Pick<EcobeeMark, "band" | "heatOn" | "coolOn">): EcobeeFill {
+  if (mark.band === "heating" && mark.heatOn) return "heating";
+  if (mark.band === "cooling" && mark.coolOn) return "cooling";
+  return "none";
+}
+
+/** A point on the drawn house-temp / setpoint geometry. Crossings sit between samples. */
+export type EcobeeVertex = {
+  t: number;
+  indoorF: number;
+  setF: number | null;
+  band: EcobeeBand;
+  fill: EcobeeFill;
+};
+
+/** A stretch of the house-temp line in one color. "deadband" is the neutral on-target line. */
+export type EcobeeLinePiece = { band: EcobeeBand; points: EcobeeVertex[] };
+
+/** A filled area between the house-temp line and the setpoint. */
+export type EcobeeFillPiece = { fill: Exclude<EcobeeFill, "none">; points: EcobeeVertex[] };
+
+function vertex(mark: EcobeeMark): EcobeeVertex {
+  return { t: mark.t, indoorF: mark.indoorF, setF: mark.setF, band: mark.band, fill: ecobeeFill(mark) };
+}
+
+/** Indoor is level with the drawn setpoint, so a fill can close onto it here. */
+function onSetpoint(v: EcobeeVertex): boolean {
+  return v.band === "deadband" && v.setF != null && Math.abs(v.indoorF - v.setF) < 1e-9;
+}
+
+/**
+ * Marks of one gap-free run, with a vertex inserted wherever the indoor line
+ * crosses its setpoint, so colors and fills split exactly at the crossing.
+ * The crossing is where the straight indoor segment meets the straight setpoint segment.
+ */
+export function ecobeeVertices(run: EcobeeMark[]): EcobeeVertex[] {
+  if (run.length === 0) return [];
+  const out: EcobeeVertex[] = [vertex(run[0])];
+  for (let index = 1; index < run.length; index += 1) {
+    const a = run[index - 1];
+    const b = run[index];
+    if (a.setF != null && b.setF != null) {
+      const da = a.indoorF - a.setF;
+      const db = b.indoorF - b.setF;
+      if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+        const f = da / (da - db);
+        const level = a.setF + (b.setF - a.setF) * f;
+        out.push({ t: a.t + (b.t - a.t) * f, indoorF: level, setF: level, band: "deadband", fill: "none" });
+      }
+    }
+    out.push(vertex(b));
   }
-  if (heat != null && sample.indoorF < heat) {
-    return { t: sample.t, indoorF: sample.indoorF, setF: heat, band: "heating" };
+  return out;
+}
+
+function edgeBand(a: EcobeeVertex, b: EcobeeVertex): EcobeeBand {
+  if (a.band === "cooling" || b.band === "cooling") return "cooling";
+  if (a.band === "heating" || b.band === "heating") return "heating";
+  return "deadband";
+}
+
+/**
+ * The house-temp line for one run, split by color. Every indoor sample is drawn,
+ * including single-sample deviations and on-target stretches. Pieces of different
+ * colors share the crossing vertex so the line stays continuous.
+ */
+export function ecobeeLinePieces(run: EcobeeMark[]): EcobeeLinePiece[] {
+  const vertices = ecobeeVertices(run);
+  if (vertices.length === 0) return [];
+  if (vertices.length === 1) return [{ band: vertices[0].band, points: vertices }];
+  const pieces: EcobeeLinePiece[] = [];
+  let band = edgeBand(vertices[0], vertices[1]);
+  let points: EcobeeVertex[] = [vertices[0], vertices[1]];
+  for (let index = 2; index < vertices.length; index += 1) {
+    const next = edgeBand(vertices[index - 1], vertices[index]);
+    if (next === band) {
+      points.push(vertices[index]);
+    } else {
+      pieces.push({ band, points });
+      band = next;
+      points = [vertices[index - 1], vertices[index]];
+    }
   }
-  return { t: sample.t, indoorF: sample.indoorF, setF: closerSetpoint(sample.indoorF, cool, heat), band: "deadband" };
+  pieces.push({ band, points });
+  return pieces;
+}
+
+/**
+ * Fill along the edge between two vertices: both ends actively correcting the same
+ * way, or one end correcting and the other level with the setpoint (a crossing).
+ * An edge into an idle sample is not filled, so a fill never smears across idle time.
+ */
+function edgeFill(a: EcobeeVertex, b: EcobeeVertex): EcobeeFill {
+  if (a.fill !== "none" && a.fill === b.fill) return a.fill;
+  if (a.fill !== "none" && onSetpoint(b)) return a.fill;
+  if (b.fill !== "none" && onSetpoint(a)) return b.fill;
+  return "none";
+}
+
+/**
+ * Filled areas for one run. Fills split where the indoor line crosses the setpoint
+ * and where active heating or cooling starts or stops. A lone active sample has no
+ * width and draws no fill; its line still shows the deviation.
+ */
+export function ecobeeFillPieces(run: EcobeeMark[]): EcobeeFillPiece[] {
+  const vertices = ecobeeVertices(run);
+  if (vertices.length < 2) return [];
+  const pieces: EcobeeFillPiece[] = [];
+  let fill: EcobeeFill = "none";
+  let points: EcobeeVertex[] = [];
+  for (let index = 1; index < vertices.length; index += 1) {
+    const edge = edgeFill(vertices[index - 1], vertices[index]);
+    if (edge !== "none" && edge === fill) {
+      points.push(vertices[index]);
+      continue;
+    }
+    if (fill !== "none") pieces.push({ fill, points });
+    fill = edge;
+    points = edge !== "none" ? [vertices[index - 1], vertices[index]] : [];
+  }
+  if (fill !== "none") pieces.push({ fill, points });
+  return pieces;
 }
 
 function closerSetpoint(indoor: number, cool: number | null, heat: number | null): number | null {
@@ -355,10 +510,9 @@ function stepScore(span: number, step: number): number {
   return Math.abs(intervals - 3);
 }
 
+/** Distance from the drawn setpoint, so the furthest sample in a pixel column wins. */
 function gapScore(mark: EcobeeMark): number {
-  if (mark.band === "cooling") return mark.indoorF - (mark.setF ?? mark.indoorF);
-  if (mark.band === "heating") return (mark.setF ?? mark.indoorF) - mark.indoorF;
-  return 0;
+  return mark.setF == null ? 0 : Math.abs(mark.indoorF - mark.setF);
 }
 
 function finite(value: number | null): number | null {

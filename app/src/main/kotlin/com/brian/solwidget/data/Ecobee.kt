@@ -6,9 +6,17 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.round
+import kotlin.math.roundToLong
 
-/** How an indoor sample sits relative to the setpoint that applies at that moment. */
+/**
+ * Where an indoor sample sits relative to the setpoint that applies at that moment.
+ * HEATING: below the setpoint (amber house-temp line). COOLING: above it (blue).
+ * DEADBAND: on the setpoint, between the auto setpoints, or no setpoint to compare.
+ */
 enum class EcobeeBand { DEADBAND, COOLING, HEATING }
+
+/** Fill drawn between the house-temp line and the setpoint while the HVAC corrects a deviation. */
+enum class EcobeeFill { NONE, HEATING, COOLING }
 
 data class EcobeeSample(
     val at: Instant,
@@ -33,8 +41,24 @@ data class EcobeeMark(
     val at: Instant,
     val indoorF: Double,
     val setF: Double?,
-    val band: EcobeeBand
-)
+    val band: EcobeeBand,
+    /** Heat pump or aux heat ran in this sample. Fan-only and missing runtime are false. */
+    val heatOn: Boolean = false,
+    /** Cooling ran in this sample. */
+    val coolOn: Boolean = false
+) {
+    /**
+     * Active heating fills amber, active cooling fills blue. A deviation the HVAC is
+     * not correcting (off, fan-only, running on the other side, or unknown runtime)
+     * stays hollow.
+     */
+    val fill: EcobeeFill
+        get() = when {
+            band == EcobeeBand.HEATING && heatOn -> EcobeeFill.HEATING
+            band == EcobeeBand.COOLING && coolOn -> EcobeeFill.COOLING
+            else -> EcobeeFill.NONE
+        }
+}
 
 /** A hole longer than this breaks the line and the fill. Fifteen minutes stays connected. */
 val ECOBEE_GAP: Duration = Duration.ofMinutes(15)
@@ -43,28 +67,46 @@ val ECOBEE_GAP: Duration = Duration.ofMinutes(15)
  * System Setting heat draws only the heat setpoint, and cool draws only the cool
  * setpoint, so a wood stove cannot jump the line onto the unused setpoint.
  * Auto, off, and unknown keep the older rule: cool is checked first. Above the
- * cool setpoint is too warm. Below the heat setpoint is too cool. Between them,
- * or level with a setpoint, there is no fill. The drawn setpoint is the one that
- * decided the band, or the closer one in the deadband. A tie uses the cool
- * setpoint. "Off" arrives as null.
+ * cool setpoint is above. Below the heat setpoint is below. Between them, or
+ * level with a setpoint, the indoor line is on target. The drawn setpoint is the
+ * one that decided the band, or the closer one in the deadband. A tie uses the
+ * cool setpoint. "Off" arrives as null.
+ *
+ * The band describes the indoor line only. In heat mode indoor above the heat
+ * setpoint (a fireplace, say) is COOLING so the line turns blue, and in cool mode
+ * indoor below the cool setpoint is HEATING so it turns amber. Whether the gap is
+ * filled depends on the HVAC runtime; see [EcobeeMark.fill].
  */
 fun EcobeeSample.classify(): EcobeeMark {
     val cool = coolSetF?.takeIf { it.isFinite() }
     val heat = heatSetF?.takeIf { it.isFinite() }
+    val heatOn = (heatPumpSec ?: 0) > 0 || (auxHeatSec ?: 0) > 0
+    val coolOn = (coolSec ?: 0) > 0
+    fun mark(setF: Double?, band: EcobeeBand) = EcobeeMark(at, indoorF, setF, band, heatOn, coolOn)
     when (parseSystemSetting(systemSetting)) {
         "heat" -> {
-            val band = if (heat != null && indoorF < heat) EcobeeBand.HEATING else EcobeeBand.DEADBAND
-            return EcobeeMark(at, indoorF, heat, band)
+            val band = when {
+                heat == null -> EcobeeBand.DEADBAND
+                indoorF < heat -> EcobeeBand.HEATING
+                indoorF > heat -> EcobeeBand.COOLING
+                else -> EcobeeBand.DEADBAND
+            }
+            return mark(heat, band)
         }
         "cool" -> {
-            val band = if (cool != null && indoorF > cool) EcobeeBand.COOLING else EcobeeBand.DEADBAND
-            return EcobeeMark(at, indoorF, cool, band)
+            val band = when {
+                cool == null -> EcobeeBand.DEADBAND
+                indoorF > cool -> EcobeeBand.COOLING
+                indoorF < cool -> EcobeeBand.HEATING
+                else -> EcobeeBand.DEADBAND
+            }
+            return mark(cool, band)
         }
     }
     return when {
-        cool != null && indoorF > cool -> EcobeeMark(at, indoorF, cool, EcobeeBand.COOLING)
-        heat != null && indoorF < heat -> EcobeeMark(at, indoorF, heat, EcobeeBand.HEATING)
-        else -> EcobeeMark(at, indoorF, closerSetpoint(indoorF, cool, heat), EcobeeBand.DEADBAND)
+        cool != null && indoorF > cool -> mark(cool, EcobeeBand.COOLING)
+        heat != null && indoorF < heat -> mark(heat, EcobeeBand.HEATING)
+        else -> mark(closerSetpoint(indoorF, cool, heat), EcobeeBand.DEADBAND)
     }
 }
 
@@ -87,7 +129,128 @@ fun parseEcobeeSetpoint(raw: String?): Double? {
     return text.toDoubleOrNull()?.takeIf { it.isFinite() }
 }
 
-/** Contiguous cooling or heating stretches long enough to fill. Deadband splits them. */
+/** A point on the drawn house-temp / setpoint geometry. Crossings sit between samples. */
+data class EcobeeVertex(
+    val at: Instant,
+    val indoorF: Double,
+    val setF: Double?,
+    val band: EcobeeBand,
+    val fill: EcobeeFill
+) {
+    /** Indoor is level with the drawn setpoint, so a fill can close onto it here. */
+    val onSetpoint: Boolean
+        get() = band == EcobeeBand.DEADBAND && setF != null && abs(indoorF - setF) < 1e-9
+}
+
+/** A stretch of the house-temp line in one color. [band] DEADBAND is the neutral on-target line. */
+data class EcobeeLinePiece(val band: EcobeeBand, val points: List<EcobeeVertex>)
+
+/** A filled area between the house-temp line and the setpoint. */
+data class EcobeeFillPiece(val fill: EcobeeFill, val points: List<EcobeeVertex>)
+
+private fun EcobeeMark.vertex() = EcobeeVertex(at, indoorF, setF, band, fill)
+
+/**
+ * Marks of one gap-free run, with a vertex inserted wherever the indoor line
+ * crosses its setpoint, so colors and fills split exactly at the crossing.
+ * The crossing is where the straight indoor segment meets the straight setpoint segment.
+ */
+fun ecobeeVertices(run: List<EcobeeMark>): List<EcobeeVertex> {
+    if (run.isEmpty()) return emptyList()
+    val out = ArrayList<EcobeeVertex>(run.size + 4)
+    out.add(run[0].vertex())
+    for (index in 1 until run.size) {
+        val a = run[index - 1]
+        val b = run[index]
+        val aSet = a.setF
+        val bSet = b.setF
+        if (aSet != null && bSet != null) {
+            val da = a.indoorF - aSet
+            val db = b.indoorF - bSet
+            if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+                val f = da / (da - db)
+                val millis = a.at.toEpochMilli() + (b.at.toEpochMilli() - a.at.toEpochMilli()) * f
+                val whole = floor(millis).toLong()
+                val at = Instant.ofEpochMilli(whole).plusNanos(((millis - whole) * 1_000_000.0).roundToLong())
+                val level = aSet + (bSet - aSet) * f
+                out.add(EcobeeVertex(at, level, level, EcobeeBand.DEADBAND, EcobeeFill.NONE))
+            }
+        }
+        out.add(b.vertex())
+    }
+    return out
+}
+
+private fun edgeBand(a: EcobeeVertex, b: EcobeeVertex): EcobeeBand = when {
+    a.band == EcobeeBand.COOLING || b.band == EcobeeBand.COOLING -> EcobeeBand.COOLING
+    a.band == EcobeeBand.HEATING || b.band == EcobeeBand.HEATING -> EcobeeBand.HEATING
+    else -> EcobeeBand.DEADBAND
+}
+
+/**
+ * The house-temp line for one run, split by color. Every indoor sample is drawn,
+ * including single-sample deviations and on-target stretches. Pieces of different
+ * colors share the crossing vertex so the line stays continuous.
+ */
+fun ecobeeLinePieces(run: List<EcobeeMark>): List<EcobeeLinePiece> {
+    val vertices = ecobeeVertices(run)
+    if (vertices.isEmpty()) return emptyList()
+    if (vertices.size == 1) return listOf(EcobeeLinePiece(vertices[0].band, vertices))
+    val pieces = ArrayList<EcobeeLinePiece>()
+    var band = edgeBand(vertices[0], vertices[1])
+    var points = arrayListOf(vertices[0], vertices[1])
+    for (index in 2 until vertices.size) {
+        val next = edgeBand(vertices[index - 1], vertices[index])
+        if (next == band) {
+            points.add(vertices[index])
+        } else {
+            pieces.add(EcobeeLinePiece(band, points))
+            band = next
+            points = arrayListOf(vertices[index - 1], vertices[index])
+        }
+    }
+    pieces.add(EcobeeLinePiece(band, points))
+    return pieces
+}
+
+/**
+ * Fill along the edge between two vertices: both ends actively correcting the same
+ * way, or one end correcting and the other level with the setpoint (a crossing).
+ * An edge into an idle sample is not filled, so a fill never smears across idle time.
+ */
+private fun edgeFill(a: EcobeeVertex, b: EcobeeVertex): EcobeeFill = when {
+    a.fill != EcobeeFill.NONE && a.fill == b.fill -> a.fill
+    a.fill != EcobeeFill.NONE && b.onSetpoint -> a.fill
+    b.fill != EcobeeFill.NONE && a.onSetpoint -> b.fill
+    else -> EcobeeFill.NONE
+}
+
+/**
+ * Filled areas for one run. Fills split where the indoor line crosses the setpoint
+ * and where active heating or cooling starts or stops. A lone active sample has no
+ * width and draws no fill; its line still shows the deviation.
+ */
+fun ecobeeFillPieces(run: List<EcobeeMark>): List<EcobeeFillPiece> {
+    val vertices = ecobeeVertices(run)
+    if (vertices.size < 2) return emptyList()
+    val pieces = ArrayList<EcobeeFillPiece>()
+    var fill = EcobeeFill.NONE
+    var points = ArrayList<EcobeeVertex>()
+    for (index in 1 until vertices.size) {
+        val edge = edgeFill(vertices[index - 1], vertices[index])
+        if (edge != EcobeeFill.NONE && edge == fill) {
+            points.add(vertices[index])
+            continue
+        }
+        if (fill != EcobeeFill.NONE) pieces.add(EcobeeFillPiece(fill, points))
+        fill = edge
+        points = if (edge != EcobeeFill.NONE) arrayListOf(vertices[index - 1], vertices[index]) else ArrayList()
+    }
+    if (fill != EcobeeFill.NONE) pieces.add(EcobeeFillPiece(fill, points))
+    return pieces
+}
+
+/** Contiguous cooling or heating stretches. Deadband splits them. Kept for band-only callers. */
 fun ecobeeFillSegments(run: List<EcobeeMark>): List<List<EcobeeMark>> {
     if (run.isEmpty()) return emptyList()
     val segments = ArrayList<List<EcobeeMark>>()
@@ -145,9 +308,9 @@ fun prepareEcobee(
 }
 
 /**
- * One mark per pixel column. A cooling or heating sample beats a deadband
- * sample in the same column so a gap that shares a pixel is still filled.
- * Equal gaps keep the later sample.
+ * One mark per pixel column. The sample furthest from its drawn setpoint wins,
+ * so a short excursion (above the setpoint in heat mode, below it in cool mode)
+ * survives downsampling. Equal distances keep the later sample.
  */
 fun downsampleEcobee(
     run: List<EcobeeSample>,
@@ -168,10 +331,9 @@ fun downsampleEcobee(
     return buckets.values.toList()
 }
 
-private fun gapScore(mark: EcobeeMark): Double = when (mark.band) {
-    EcobeeBand.COOLING -> mark.indoorF - (mark.setF ?: mark.indoorF)
-    EcobeeBand.HEATING -> (mark.setF ?: mark.indoorF) - mark.indoorF
-    EcobeeBand.DEADBAND -> 0.0
+private fun gapScore(mark: EcobeeMark): Double {
+    val set = mark.setF ?: return 0.0
+    return abs(mark.indoorF - set)
 }
 
 /**

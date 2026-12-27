@@ -72,7 +72,7 @@ describe("ecobee bands", () => {
       coolSec: 0,
       systemSetting: "heat",
     });
-    expect(beforeSleep).toMatchObject({ band: "deadband", setF: 69 });
+    expect(beforeSleep).toMatchObject({ band: "cooling", setF: 69 });
     const afterSleep = classifyEcobee({
       t: Date.parse("2026-12-04T22:30:00-05:00"),
       indoorF: 74.3,
@@ -81,16 +81,17 @@ describe("ecobee bands", () => {
       coolSec: 0,
       systemSetting: "heat",
     });
-    expect(afterSleep).toMatchObject({ band: "deadband", setF: 66 });
+    expect(afterSleep).toMatchObject({ band: "cooling", setF: 66 });
     expect(classifyEcobee(sample(t0, 68, 76, 69, "heat"))).toMatchObject({ band: "heating", setF: 69 });
     // A wood burner can push indoor past the unused cool set; stay on heat.
-    expect(classifyEcobee(sample(t0, 77, 76, 69, "heat"))).toMatchObject({ band: "deadband", setF: 69 });
+    // Above the heat setpoint in heat mode the house-temp line is blue (above), drawn hollow unless cooling ran.
+    expect(classifyEcobee(sample(t0, 77, 76, 69, "heat"))).toMatchObject({ band: "cooling", setF: 69 });
   });
 
   it("draws only the cool setpoint when System Setting is cool", () => {
-    expect(classifyEcobee(sample(t0, 71, 74, 68, "cool"))).toMatchObject({ band: "deadband", setF: 74 });
+    expect(classifyEcobee(sample(t0, 71, 74, 68, "cool"))).toMatchObject({ band: "heating", setF: 74 });
     expect(classifyEcobee(sample(t0, 75, 74, 68, "cool"))).toMatchObject({ band: "cooling", setF: 74 });
-    expect(classifyEcobee(sample(t0, 66, 74, 68, "cool"))).toMatchObject({ band: "deadband", setF: 74 });
+    expect(classifyEcobee(sample(t0, 66, 74, 68, "cool"))).toMatchObject({ band: "heating", setF: 74 });
   });
 
   it("keeps the closer setpoint for auto or unknown mode", () => {

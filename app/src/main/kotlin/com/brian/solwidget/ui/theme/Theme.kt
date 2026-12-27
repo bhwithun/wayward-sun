@@ -28,6 +28,8 @@ object SolColors {
     val Sell = Color(0xFF7BD88F)
     val Setpoint = Color(0xFFFFF176)
     val CoolGap = Color(0xFF4DA3FF)
+    /** House-temp line while indoor sits on target or between the auto setpoints. */
+    val HouseTempOnTarget = Color(0xFFB8C2D1)
     val HeatGap = Color(0xFFFF9800)
     val HeatPump = Color(0xFF00897B)
     val AuxHeat = Color(0xFFEF5350)

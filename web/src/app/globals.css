@@ -175,6 +175,8 @@ button.gold { background: #F5C542; color: #1A1403; }
 .legend-row { display: flex; gap: 14px; flex-wrap: nowrap; align-items: center; white-space: nowrap; }
 .swatch { display: inline-block; width: 8px; height: 8px; margin-right: 4px; vertical-align: middle; }
 .swatch.hairline { width: 12px; height: 2px; border-radius: 1px; }
+/* Hollow house-temp line: amber (below the setpoint) then blue (above), no fill. */
+.swatch.house-temp { width: 14px; height: 2px; border-radius: 1px; background: linear-gradient(to right, #FF9800 0 50%, #4DA3FF 50% 100%); }
 .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 8px; margin-top: 12px; }
 .stat { font-size: 1.3rem; font-weight: 650; }
 table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }

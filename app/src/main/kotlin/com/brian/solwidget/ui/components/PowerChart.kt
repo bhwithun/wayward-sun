@@ -47,7 +47,9 @@ import com.brian.solwidget.data.PowerPoint
 import com.brian.solwidget.data.SolarDayLabels
 import com.brian.solwidget.data.SunTimes
 import com.brian.solwidget.data.WeatherPoint
-import com.brian.solwidget.data.ecobeeFillSegments
+import com.brian.solwidget.data.EcobeeFill
+import com.brian.solwidget.data.ecobeeFillPieces
+import com.brian.solwidget.data.ecobeeLinePieces
 import com.brian.solwidget.data.HvacRun
 import com.brian.solwidget.data.HvacSource
 import com.brian.solwidget.data.hvacRuns
@@ -78,8 +80,9 @@ private const val NIGHT_ALPHA = 0.3f
 private const val NIGHT_DASH_ON_DP = 9f
 private const val NIGHT_DASH_OFF_DP = 7f
 private const val BITMAP_PX_PER_DP = 2.75f
-private const val TOO_WARM_ALPHA = 0.40f
-private const val TOO_COOL_ALPHA = 0.50f
+private const val COOLING_FILL_ALPHA = 0.40f
+private const val HEATING_FILL_ALPHA = 0.50f
+private const val HOUSE_TEMP_DP = 1.5f
 private const val FREEZE_F = 32.0
 private const val WIDGET_DAY_LABEL_FULL = 40f
 private const val WIDGET_DAY_LABEL_MIN = 18f
@@ -897,22 +900,29 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEcobeeFills(
     yOfTemp: (Double) -> Float
 ) {
     for (run in runs) {
-        for (segment in ecobeeFillSegments(run)) {
+        for (piece in ecobeeFillPieces(run)) {
             val path = ComposePath()
-            segment.forEachIndexed { index, mark ->
-                val x = xOf(mark.at)
-                val y = yOfTemp(mark.indoorF)
+            piece.points.forEachIndexed { index, vertex ->
+                val x = xOf(vertex.at)
+                val y = yOfTemp(vertex.indoorF)
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            for (mark in segment.asReversed()) {
-                path.lineTo(xOf(mark.at), yOfTemp(mark.setF ?: mark.indoorF))
+            for (vertex in piece.points.asReversed()) {
+                path.lineTo(xOf(vertex.at), yOfTemp(vertex.setF ?: vertex.indoorF))
             }
             path.close()
-            val warm = segment.first().band == EcobeeBand.COOLING
-            val color = if (warm) SolColors.CoolGap else SolColors.HeatGap
-            drawPath(path, color.copy(alpha = if (warm) TOO_WARM_ALPHA else TOO_COOL_ALPHA))
+            val cooling = piece.fill == EcobeeFill.COOLING
+            val color = if (cooling) SolColors.CoolGap else SolColors.HeatGap
+            drawPath(path, color.copy(alpha = if (cooling) COOLING_FILL_ALPHA else HEATING_FILL_ALPHA))
         }
     }
+}
+
+/** House-temp line color: amber below the setpoint, blue above it, neutral while on target. */
+private fun houseTempColor(band: EcobeeBand): Color = when (band) {
+    EcobeeBand.COOLING -> SolColors.CoolGap
+    EcobeeBand.HEATING -> SolColors.HeatGap
+    EcobeeBand.DEADBAND -> SolColors.HouseTempOnTarget
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEcobeeLines(
@@ -920,18 +930,25 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEcobeeLines(
     xOf: (Instant) -> Float,
     yOfTemp: (Double) -> Float
 ) {
-    val edge = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    // The house-temp line is 1.5dp and drawn first, so the 1dp setpoint hairline
+    // covers it wherever the house sits on target.
+    val stroke = Stroke(width = HOUSE_TEMP_DP.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     val hairline = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Butt)
     for (run in runs) {
-        for (segment in ecobeeFillSegments(run)) {
-            val color = if (segment.first().band == EcobeeBand.COOLING) SolColors.CoolGap else SolColors.HeatGap
+        for (piece in ecobeeLinePieces(run)) {
+            val color = houseTempColor(piece.band)
+            if (piece.points.size == 1) {
+                val only = piece.points[0]
+                drawCircle(color, radius = HOUSE_TEMP_DP.dp.toPx() / 2f, center = Offset(xOf(only.at), yOfTemp(only.indoorF)))
+                continue
+            }
             val path = ComposePath()
-            segment.forEachIndexed { index, mark ->
-                val x = xOf(mark.at)
-                val y = yOfTemp(mark.indoorF)
+            piece.points.forEachIndexed { index, vertex ->
+                val x = xOf(vertex.at)
+                val y = yOfTemp(vertex.indoorF)
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            drawPath(path, color, style = edge)
+            drawPath(path, color, style = stroke)
         }
         val setpoint = ComposePath()
         var drawing = false
@@ -1511,20 +1528,20 @@ object ChartBitmapRenderer {
             isAntiAlias = true
         }
         for (run in runs) {
-            for (segment in ecobeeFillSegments(run)) {
+            for (piece in ecobeeFillPieces(run)) {
                 val path = Path()
-                segment.forEachIndexed { index, mark ->
-                    val x = xOf(mark.at)
-                    val y = yOfTemp(mark.indoorF)
+                piece.points.forEachIndexed { index, vertex ->
+                    val x = xOf(vertex.at)
+                    val y = yOfTemp(vertex.indoorF)
                     if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
-                for (mark in segment.asReversed()) {
-                    path.lineTo(xOf(mark.at), yOfTemp(mark.setF ?: mark.indoorF))
+                for (vertex in piece.points.asReversed()) {
+                    path.lineTo(xOf(vertex.at), yOfTemp(vertex.setF ?: vertex.indoorF))
                 }
                 path.close()
-                val warm = segment.first().band == EcobeeBand.COOLING
-                val rgb = if (warm) 0x004DA3FF else 0x00FF9800
-                val alpha = (255f * (if (warm) TOO_WARM_ALPHA else TOO_COOL_ALPHA)).toInt().coerceIn(0, 255)
+                val cooling = piece.fill == EcobeeFill.COOLING
+                val rgb = if (cooling) 0x004DA3FF else 0x00FF9800
+                val alpha = (255f * (if (cooling) COOLING_FILL_ALPHA else HEATING_FILL_ALPHA)).toInt().coerceIn(0, 255)
                 paint.color = rgb or (alpha shl 24)
                 canvas.drawPath(path, paint)
             }
@@ -1537,12 +1554,17 @@ object ChartBitmapRenderer {
         xOf: (Instant) -> Float,
         yOfTemp: (Double) -> Float
     ) {
+        // House-temp line (1.5dp) first, then the 1dp setpoint hairline on top.
         val edge = Paint().apply {
             style = Paint.Style.STROKE
             isAntiAlias = true
-            strokeWidth = 1f * BITMAP_PX_PER_DP
+            strokeWidth = HOUSE_TEMP_DP * BITMAP_PX_PER_DP
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
+        }
+        val dot = Paint().apply {
+            style = Paint.Style.FILL
+            isAntiAlias = true
         }
         val setpoint = Paint().apply {
             style = Paint.Style.STROKE
@@ -1552,16 +1574,19 @@ object ChartBitmapRenderer {
             strokeCap = Paint.Cap.BUTT
         }
         for (run in runs) {
-            for (segment in ecobeeFillSegments(run)) {
-                edge.color = if (segment.first().band == EcobeeBand.COOLING) {
-                    SolColors.CoolGap.toArgb()
-                } else {
-                    SolColors.HeatGap.toArgb()
+            for (piece in ecobeeLinePieces(run)) {
+                val color = houseTempColor(piece.band).toArgb()
+                if (piece.points.size == 1) {
+                    val only = piece.points[0]
+                    dot.color = color
+                    canvas.drawCircle(xOf(only.at), yOfTemp(only.indoorF), HOUSE_TEMP_DP * BITMAP_PX_PER_DP / 2f, dot)
+                    continue
                 }
+                edge.color = color
                 val path = Path()
-                segment.forEachIndexed { index, mark ->
-                    val x = xOf(mark.at)
-                    val y = yOfTemp(mark.indoorF)
+                piece.points.forEachIndexed { index, vertex ->
+                    val x = xOf(vertex.at)
+                    val y = yOfTemp(vertex.indoorF)
                     if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
                 canvas.widgetPath(path, edge)

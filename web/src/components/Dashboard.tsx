@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PowerChart, type ChartLayers } from "@/components/PowerChart";
-import { classifyEcobee, hvacPresence, hvacSummary, hvacSummaryLabel, type EcobeeSample } from "@/lib/ecobee";
+import { hvacPresence, hvacSummary, hvacSummaryLabel, type EcobeeSample } from "@/lib/ecobee";
 import {
   houseChipVisible,
   houseDaysOverlapping,
@@ -303,16 +303,15 @@ export function Dashboard({ version }: { version: string }) {
               <span>
                 <i className="swatch hairline" style={{ background: "#FFF176" }} /> Setpoint
               </span>
-              {chart.tooWarm && (
-                <span>
-                  <i className="swatch" style={{ background: "rgba(77,163,255,0.40)" }} /> Too warm
-                </span>
-              )}
-              {chart.tooCool && (
-                <span>
-                  <i className="swatch" style={{ background: "rgba(255,152,0,0.50)" }} /> Too cool
-                </span>
-              )}
+              <span>
+                <i className="swatch" style={{ background: "rgba(255,152,0,0.50)" }} /> Heating
+              </span>
+              <span>
+                <i className="swatch" style={{ background: "rgba(77,163,255,0.40)" }} /> Cooling
+              </span>
+              <span>
+                <i className="swatch house-temp" /> House temp
+              </span>
             </div>
           )}
           {layers.hvac && (runtime.heatPump || runtime.aux || runtime.cool) && (
@@ -538,20 +537,10 @@ function chartModel(history: HistoryBody | null, clock: number, focus: { from: Y
     .filter((day) => day.sunset >= fromMs && day.sunrise < toMs);
   const start = focus.from;
   const totalDays = focus.days;
-  let tooWarm = false;
-  let tooCool = false;
-  for (const sample of ecobee) {
-    if (sample.t > clock) continue;
-    const band = classifyEcobee(sample).band;
-    if (band === "cooling") tooWarm = true;
-    else if (band === "heating") tooCool = true;
-  }
   return {
     points,
     weather,
     sun,
-    tooWarm,
-    tooCool,
     fromMs,
     toMs,
     rates: rows,

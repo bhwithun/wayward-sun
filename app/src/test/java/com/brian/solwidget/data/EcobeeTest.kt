@@ -87,14 +87,16 @@ class EcobeeTest {
 
     @Test
     fun heatSettingStaysOnTheHeatSetpointWhenIndoorCrossesTheMidpoint() {
+        // Above the heat setpoint in heat mode the house-temp line is blue (above).
         val evening = sample(t0, indoor = 73.6, cool = 76.0, heat = 69.0, setting = "heat").classify()
-        assertEquals(EcobeeBand.DEADBAND, evening.band)
+        assertEquals(EcobeeBand.COOLING, evening.band)
         assertEquals(69.0, evening.setF)
         val below = sample(t0, indoor = 68.0, cool = 76.0, heat = 69.0, setting = "Heat").classify()
         assertEquals(EcobeeBand.HEATING, below.band)
         assertEquals(69.0, below.setF)
+        // Below the cool setpoint in cool mode the house-temp line is amber (below).
         val coolMode = sample(t0, indoor = 71.0, cool = 74.0, heat = 68.0, setting = "cool").classify()
-        assertEquals(EcobeeBand.DEADBAND, coolMode.band)
+        assertEquals(EcobeeBand.HEATING, coolMode.band)
         assertEquals(74.0, coolMode.setF)
         val autoMode = sample(t0, indoor = 73.6, cool = 76.0, heat = 69.0, setting = "auto").classify()
         assertEquals(76.0, autoMode.setF)
